@@ -1,8 +1,15 @@
 # nomad-plugin-cawpile
 
-NOMAD plugin scaffold for the CAWPILE reading log. The included schema, app, and tests are generated examples. Keep reading records and workbook exports outside this repository.
+NOMAD plugin for logging and rating books with CAWPILE. Keep reading records and workbook exports outside this repository.
 
 This plugin was generated with FAIRmat’s [NOMAD plugin Cookiecutter template](https://github.com/FAIRmat-NFDI/cookiecutter-nomad-plugin).
+
+## Use the reading log
+
+1. Sign in to NOMAD and open or create a private project.
+2. Choose **Create from schema** and select **CAWPILE Book Reading**. Create a separate entry for each reading, including rereads.
+3. Enter book metadata, reading dates and medium, and any tracking details. Give each of the seven CAWPILE facets an integer score from 1 to 10. Saving all seven scores calculates the mean out of 10 and the workbook’s half-star rating.
+4. Open **Apps → CAWPILE** to filter entries and view reading counts and distributions.
 
 ## Development
 

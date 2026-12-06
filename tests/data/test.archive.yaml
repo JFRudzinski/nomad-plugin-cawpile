@@ -1,3 +1,34 @@
 data:
-  m_def: nomad_plugin_cawpile.schema_packages.schema_package.NewSchemaPackage
-  name: Markus
+  m_def: nomad_plugin_cawpile.schema_packages.schema_package.BookReading
+  book:
+    title: The Lantern Observatory
+    authors:
+      - name: Avery Vale
+      - name: Riley Strand
+    publisher: Example Press
+    publication_year: 2024
+    work_format: Novel
+    main_genre: Fantasy
+    age_category: Adult
+    original_language: English
+    catalog_page_count: 280
+  reading:
+    status: Finished
+    medium: Physical
+    started_on: '2026-03-30'
+    ended_on: '2026-04-02'
+    reported_month: '2026-03'
+    pages_read: 260
+    language_read_in: English
+    is_translated: false
+    series_or_standalone: Standalone
+    is_reread: true
+  rating:
+    rubric: Fiction
+    characters: 6
+    atmosphere: 7
+    writing: 8
+    plot: 7
+    intrigue: 6
+    logic: 8
+    enjoyment: 7

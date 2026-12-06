@@ -1,11 +1,150 @@
-import os.path
+import json
+from pathlib import Path
 
+import pytest
 from nomad.client import normalize_all, parse
+from nomad.datamodel import EntryArchive
+from nomad.utils import get_logger
+
+from nomad_plugin_cawpile.schema_packages.schema_package import (
+    BookReading,
+    CAWPILERating,
+    ReadingDetails,
+)
+
+FACETS = (
+    'characters',
+    'atmosphere',
+    'writing',
+    'plot',
+    'intrigue',
+    'logic',
+    'enjoyment',
+)
+LOGGER = get_logger(__name__)
 
 
-def test_schema_package():
-    test_file = os.path.join('tests', 'data', 'test.archive.yaml')
-    entry_archive = parse(test_file)[0]
-    normalize_all(entry_archive)
+def test_reading_archive():
+    fixture = Path(__file__).parents[1] / 'data/test.archive.yaml'
+    archive = parse(str(fixture))[0]
+    normalize_all(archive)
 
-    assert entry_archive.data.message == 'Hello Markus!'
+    reading = archive.data
+    assert isinstance(reading, BookReading)
+    assert reading.book.title == 'The Lantern Observatory'
+    assert [author.name for author in reading.book.authors] == [
+        'Avery Vale',
+        'Riley Strand',
+    ]
+    assert reading.book.author_display == 'Avery Vale, Riley Strand'
+    assert (reading.book.catalog_page_count, reading.reading.pages_read) == (280, 260)
+    assert (
+        reading.reading.days_read,
+        reading.reading.reporting_month,
+        reading.reading.reporting_year,
+    ) == (4, '2026-03', 2026)
+    assert reading.reading.is_translated is False
+    assert (
+        reading.rating.mean_score,
+        reading.rating.stars,
+        reading.rating.star_band,
+    ) == (
+        7.0,
+        4.0,
+        '4.0',
+    )
+
+
+def test_empty_draft_created_from_schema(tmp_path):
+    mainfile = tmp_path / 'draft.archive.json'
+    mainfile.write_text(
+        json.dumps({'data': {'m_def': BookReading.m_def.qualified_name()}})
+    )
+
+    archive = parse(str(mainfile))[0]
+    normalize_all(archive)
+
+    assert isinstance(archive.data, BookReading)
+    assert archive.data.book is None or archive.data.book.title is None
+    assert archive.data.rating is None or archive.data.rating.stars is None
+
+
+@pytest.mark.parametrize(
+    ('total', 'stars'),
+    [
+        (7, 1.0),
+        (11, 1.0),
+        (12, 1.5),
+        (16, 1.5),
+        (17, 2.0),
+        (23, 2.0),
+        (24, 2.5),
+        (32, 2.5),
+        (33, 3.0),
+        (40, 3.0),
+        (41, 3.5),
+        (48, 3.5),
+        (49, 4.0),
+        (55, 4.0),
+        (56, 4.5),
+        (62, 4.5),
+        (63, 5.0),
+        (70, 5.0),
+    ],
+)
+def test_workbook_half_star_thresholds(total, stars):
+    whole, remainder = divmod(total, len(FACETS))
+    scores = {facet: whole + (i < remainder) for i, facet in enumerate(FACETS)}
+    rating = CAWPILERating(**scores)
+
+    rating.normalize(EntryArchive(), LOGGER)
+
+    assert rating.mean_score == total / len(FACETS)
+    assert rating.stars == stars
+    assert rating.star_band == f'{stars:.1f}'
+
+
+@pytest.mark.parametrize('invalid_score', [None, 0, 11])
+def test_invalid_or_incomplete_scores_clear_derived_values(invalid_score):
+    rating = CAWPILERating(**dict.fromkeys(FACETS, 8))
+    archive = EntryArchive()
+    rating.normalize(archive, LOGGER)
+    assert rating.star_band == '4.5'
+
+    rating.enjoyment = invalid_score
+    rating.normalize(archive, LOGGER)
+
+    assert rating.mean_score is None
+    assert rating.stars is None
+    assert rating.star_band is None
+
+
+@pytest.mark.parametrize('invalid_score', [True, 7.5])
+def test_facet_rejects_non_integer_values(invalid_score):
+    with pytest.raises(ValueError):
+        CAWPILERating(enjoyment=invalid_score)
+
+
+def test_reporting_month_and_duration_follow_edits():
+    reading = ReadingDetails(
+        status='DNF', started_on='2026-02-28', ended_on='2026-02-28'
+    )
+    archive = EntryArchive()
+    reading.normalize(archive, LOGGER)
+    assert (reading.days_read, reading.reporting_month) == (1, '2026-02')
+
+    reading.ended_on = '2026-03-01'
+    reading.normalize(archive, LOGGER)
+    assert (reading.days_read, reading.reporting_month) == (2, '2026-03')
+
+    reading.reported_month = '2025-12'
+    reading.started_on = '2026-03-02'
+    reading.normalize(archive, LOGGER)
+    assert reading.days_read is None
+    assert (reading.reporting_month, reading.reporting_year) == ('2025-12', 2025)
+
+    reading.reported_month = None
+    reading.ended_on = None
+    reading.normalize(archive, LOGGER)
+    assert reading.reporting_month is None
+    assert reading.reporting_year is None
