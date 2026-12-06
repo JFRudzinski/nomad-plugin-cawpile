@@ -34,7 +34,7 @@ def _terms(path: str, title: str) -> MenuItemTerms:
 def _widget_layout(index: int) -> dict[BreakpointEnum, Layout]:
     return {
         breakpoint: Layout(
-            x=(index % per_row) * width, y=(index // per_row) * 7, w=width, h=7
+            x=(index % per_row) * width, y=(index // per_row) * 3, w=width, h=3
         )
         for breakpoint, per_row, width in (
             (BreakpointEnum.SM, 1, 12),

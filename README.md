@@ -8,7 +8,7 @@ This plugin was generated with FAIRmat’s [NOMAD plugin Cookiecutter template](
 
 1. Sign in to NOMAD and open or create a private project.
 2. Choose **Create from schema** and select **CAWPILE Book Reading**. Create a separate entry for each reading, including rereads.
-3. Enter book metadata, reading dates and medium, and any tracking details. Give each of the seven CAWPILE facets an integer score from 1 to 10. Saving all seven scores calculates the mean out of 10 and the workbook’s half-star rating.
+3. Enter book metadata, reading dates in `YYYY-MM-DD` format, medium, and any tracking details. Give each of the seven CAWPILE facets an integer score from 1 to 10. Saving all seven scores calculates the mean out of 10 and the workbook’s half-star rating.
 4. Open **Apps → CAWPILE** to filter entries and view reading counts and distributions.
 
 ## Development
