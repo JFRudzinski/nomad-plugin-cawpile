@@ -30,6 +30,7 @@ dependencies = [
 Repository = "https://github.com/JFRudzinski/nomad-plugin-cawpile"
 
 [project.optional-dependencies]
+import = ["openpyxl>=3.1,<4", "requests>=2.31"]
 dev = [
     "ruff",
     "pytest",
@@ -39,7 +40,11 @@ dev = [
     "pymdown-extensions",
     "mkdocs-click",
     "pytest-asyncio",
+    "openpyxl>=3.1,<4",
 ]
+
+[project.scripts]
+cawpile-import = "nomad_plugin_cawpile.import_workbook:main"
 
 [tool.uv]
 extra-index-url = [

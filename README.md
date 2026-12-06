@@ -11,6 +11,42 @@ This plugin was generated with FAIRmat’s [NOMAD plugin Cookiecutter template](
 3. Enter book metadata, reading dates in `YYYY-MM-DD` format, medium, and any tracking details. Give each of the seven CAWPILE facets an integer score from 1 to 10. Saving all seven scores calculates the mean out of 10 and the workbook’s half-star rating.
 4. Open **Apps → CAWPILE** to filter entries and view reading counts and distributions.
 
+## Import a workbook
+
+Install the optional importer dependencies with `uv pip install -e '.[import]'`.
+Run the conversion from this repository, giving the workbook's reporting year explicitly.
+
+```sh
+cawpile-import '/path/to/workbook.xlsx' --year 2026
+```
+
+The default dry run prints aggregate checks and a warning count. To write archives,
+a ZIP, and a conversion report, choose a private output directory outside Git repositories.
+
+```sh
+umask 077
+cawpile-import '/path/to/workbook.xlsx' --year 2026 --write --output-dir /private/path/readings
+```
+
+Create a private NOMAD project and upload `readings.zip`. Keep its project ID in
+`destination.json` beside the export using the keys `api_url` and `upload_id`.
+The converter preserves workbook reporting months, dates, blanks, and false flags.
+It recalculates ratings from the seven inputs and records ambiguous or unmapped cells
+in the private conversion report. Each author cell is retained as credited in the source.
+
+For scripted uploads and resumes, provide a NOMAD personal access token through
+`NOMAD_PAT` with upload read/write permissions. Use the same project ID and output directory.
+This command preflights every remote archive and prints the missing and identical counts.
+
+```sh
+cawpile-import '/path/to/workbook.xlsx' --year 2026 --output-dir /private/path/readings --upload-id PROJECT_ID
+```
+
+Add `--write --apply` to upload missing files. Identical files are skipped, and an
+edited local or remote archive stops the operation. Uploads use the API's overwrite
+protection and process files individually. After a processing failure, inspect the
+project and reprocess it once the underlying issue is resolved.
+
 ## Development
 
 To develop this plugin locally, clone the project and create a virtual environment with Python 3.11 or 3.12.
