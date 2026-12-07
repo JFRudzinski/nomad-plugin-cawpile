@@ -11,6 +11,52 @@ This plugin was generated with FAIRmat’s [NOMAD plugin Cookiecutter template](
 3. Enter book metadata, reading dates in `YYYY-MM-DD` format, medium, and any tracking details. Give each of the seven CAWPILE facets an integer score from 1 to 10. Saving all seven scores calculates the mean out of 10 and the workbook’s half-star rating.
 4. Open **Apps → CAWPILE** to filter entries and view reading counts and distributions.
 
+## Workbook plots in the app
+
+The default dashboard uses native Terms widgets for the workbook's pie charts.
+Widgets are taller to fit five terms, and sidebar Terms filters initially request
+five values. Use **Show more** to see additional values or search within a filter.
+The default grid has one, two, or three widgets per row depending on screen width.
+
+| Workbook plot | Widget or filter |
+| --- | --- |
+| Books read per month, including DNFs | Reading records by month Terms widget |
+| Books DNF'ed per month | Reporting month and Status / DNF filters |
+| Pages read per month | Reporting month and Pages read filters, pages histogram |
+| Hours listened per month | Reporting month and Hours listened filters, hours histogram |
+| Book length | Pages read / book length histogram and range filter |
+| Genre | Main genre Terms widget |
+| Reading method | Reading medium Terms widget |
+| Book format | Book format Terms widget |
+| Age category | Age category Terms widget |
+| Publication year | Publication year Terms widget and year range filter |
+| Star rating | Whole-star ratings Terms widget |
+| Star rating + half stars | Half-star ratings Terms widget |
+| How you got it | How you got it Terms widget |
+| Re-reads | Rereads Terms widget |
+| Series or standalone | Series or standalone Terms widget |
+| Language read in | Language read in Terms widget |
+| Book's original language | Original language Terms widget |
+| Number of books per author | Books per author Terms widget |
+| Books per publisher | Books per publisher Terms widget |
+| New or returning author | New or returning author Terms widget |
+| POC author | POC author Terms widget |
+| POC author breakdown | Author identity breakdown Terms widget |
+| Written by | Written by Terms widget |
+| Nationality | Author nationality Terms widget |
+| LGBTQ+ rep | LGBTQ+ representation Terms widget |
+| LGBTQ+ breakdown | LGBTQ+ representation breakdown Terms widget |
+
+Month filters select the relevant records. The native histograms show record
+counts by page or hour range. They do not sum pages or hours by month. Monthly
+sum charts remain planned for a later dashboard. Empty chart placeholders have
+no plotted dimension. Additional filters cover disability representation,
+series milestones, clubs, readathons, translation, and review status.
+
+Whole stars use the workbook's independent score ranges rather than rounded
+half stars. Publication-year terms are derived from the numeric year. Reprocess
+existing entries after installing this update to populate these derived fields.
+
 ## Import a workbook
 
 Install the optional importer dependencies with `uv pip install -e '.[import]'`.

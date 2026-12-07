@@ -73,7 +73,7 @@ class BookAuthor(ArchiveSection):
 class BookDetails(ArchiveSection):
     m_def = Section(
         label='Book metadata',
-        a_display={'visible': {'exclude': ['author_display']}},
+        a_display={'visible': {'exclude': ['author_display', 'publication_year_term']}},
     )
 
     title = Quantity(type=str, a_eln={'component': 'StringEditQuantity'})
@@ -91,6 +91,9 @@ class BookDetails(ArchiveSection):
     )
     publication_year = Quantity(
         type=int, a_eln={'component': 'NumberEditQuantity', 'minValue': 1}
+    )
+    publication_year_term = Quantity(
+        type=str, description='Publication year as an exact dashboard term.'
     )
     work_format = Quantity(
         type=MEnum(
@@ -130,6 +133,9 @@ class BookDetails(ArchiveSection):
         super().normalize(archive, logger)
         authors = [author.name.strip() for author in self.authors if author.name]
         self.author_display = ', '.join(filter(None, authors)) or None
+        self.publication_year_term = (
+            str(self.publication_year) if self.publication_year is not None else None
+        )
 
 
 class ReadingDetails(ArchiveSection):
@@ -235,7 +241,7 @@ class ReadingDetails(ArchiveSection):
 class CAWPILERating(ArchiveSection):
     m_def = Section(
         label='CAWPILE rating',
-        a_display={'visible': {'exclude': ['star_band']}},
+        a_display={'visible': {'exclude': ['star_band', 'whole_star_band']}},
     )
 
     rubric = Quantity(
@@ -279,6 +285,13 @@ class CAWPILERating(ArchiveSection):
     star_band = Quantity(
         type=str, description='Exact half-star bucket for the dashboard.'
     )
+    whole_star_band = Quantity(
+        type=str,
+        description=(
+            'Whole-star bucket from the workbook, independently of half stars. '
+            'A mean of 1.0 has bucket 0, as in the workbook.'
+        ),
+    )
 
     def normalize(self, archive: 'EntryArchive', logger: 'BoundLogger') -> None:
         super().normalize(archive, logger)
@@ -286,6 +299,7 @@ class CAWPILERating(ArchiveSection):
         self.mean_score = None
         self.stars = None
         self.star_band = None
+        self.whole_star_band = None
         if not all(
             type(score) is int and _MIN_FACET_SCORE <= score <= _MAX_FACET_SCORE
             for score in scores
@@ -302,6 +316,22 @@ class CAWPILERating(ArchiveSection):
             5.0,
         )
         self.star_band = f'{self.stars:.1f}'
+        # Match the workbook's inclusive ranges, including its zero-star result
+        # below 1.1. Valid means are multiples of 1/7, outside the gaps.
+        self.whole_star_band = next(
+            (
+                str(stars)
+                for lower, upper, stars in (
+                    (1.1, 2.29, 1),
+                    (2.3, 4.59, 2),
+                    (4.6, 6.99, 3),
+                    (7.0, 8.99, 4),
+                    (9.0, 10.0, 5),
+                )
+                if lower <= self.mean_score <= upper
+            ),
+            '0',
+        )
 
 
 class ReadingTracking(ArchiveSection):

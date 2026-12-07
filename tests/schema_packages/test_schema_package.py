@@ -37,6 +37,7 @@ def test_reading_archive():
         'Riley Strand',
     ]
     assert reading.book.author_display == 'Avery Vale, Riley Strand'
+    assert reading.book.publication_year_term == str(reading.book.publication_year)
     assert (reading.book.catalog_page_count, reading.reading.pages_read) == (280, 260)
     assert (
         reading.reading.days_read,
@@ -117,6 +118,36 @@ def test_invalid_or_incomplete_scores_clear_derived_values(invalid_score):
     assert rating.mean_score is None
     assert rating.stars is None
     assert rating.star_band is None
+    assert rating.whole_star_band is None
+
+
+@pytest.mark.parametrize('total', range(7, 71))
+def test_workbook_whole_stars_for_every_possible_score(total):
+    whole, remainder = divmod(total, len(FACETS))
+    rating = CAWPILERating(
+        **{facet: whole + (i < remainder) for i, facet in enumerate(FACETS)}
+    )
+
+    rating.normalize(EntryArchive(), LOGGER)
+
+    # The workbook uses a separate whole-star scale, rather than rounding its
+    # half stars. These are the score-total boundaries for seven integer facets.
+    expected = sum(total >= boundary for boundary in (8, 17, 33, 49, 63))
+    assert rating.whole_star_band == str(expected)
+
+
+def test_publication_year_terms_follow_edits():
+    reading = BookReading(book={'publication_year': 2020})
+    reading.book.normalize(EntryArchive(), LOGGER)
+    assert reading.book.publication_year_term == '2020'
+
+    reading.book.publication_year = 2026
+    reading.book.normalize(EntryArchive(), LOGGER)
+    assert reading.book.publication_year_term == '2026'
+
+    reading.book.publication_year = None
+    reading.book.normalize(EntryArchive(), LOGGER)
+    assert reading.book.publication_year_term is None
 
 
 @pytest.mark.parametrize('invalid_score', [True, 7.5])
