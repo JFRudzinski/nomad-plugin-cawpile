@@ -38,7 +38,7 @@ def _widget_layout(index: int) -> dict[BreakpointEnum, Layout]:
     return {
         breakpoint: Layout(
             x=(index % per_row) * width,
-            y=(index // per_row) * 5,
+            y=(index // per_row + 1) * 5,
             w=width,
             h=5,
         )
@@ -55,7 +55,6 @@ def _widget_layout(index: int) -> dict[BreakpointEnum, Layout]:
 # Every populated workbook pie chart has a corresponding Terms widget. Numeric
 # page and listening-hour plots use histograms and can be filtered by month.
 _TERM_WIDGETS = (
-    ('reading.reporting_month', 'Reading records by month'),
     ('book.main_genre', 'Main genre'),
     ('rating.star_band', 'Half-star ratings (/5)'),
     ('rating.whole_star_band', 'Whole-star ratings (/5)'),
@@ -240,6 +239,28 @@ app_entry_point = AppEntryPoint(
         menu=Menu(title='Filters', items=list(_FILTER_GROUPS)),
         dashboard=Dashboard(
             widgets=[
+                WidgetHistogram(
+                    title='Reading records per month',
+                    description=(
+                        'Counts in calendar-month bins, including DNFs and zero-count '
+                        'months. Opens on the latest 12 months in the reading log. '
+                        'Use the window controls to explore other months, or select '
+                        'a bar to filter records.'
+                    ),
+                    x=Axis(search_quantity=_quantity('reading.reporting_month')),
+                    show_input=False,
+                    n_bins=12,
+                    layout={
+                        breakpoint: Layout(x=0, y=0, w=width, h=5)
+                        for breakpoint, width in (
+                            (BreakpointEnum.SM, 12),
+                            (BreakpointEnum.MD, 18),
+                            (BreakpointEnum.LG, 24),
+                            (BreakpointEnum.XL, 30),
+                            (BreakpointEnum.XXL, 36),
+                        )
+                    },
+                ),
                 *[
                     WidgetTerms(
                         title=title,

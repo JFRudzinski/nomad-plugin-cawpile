@@ -39,7 +39,6 @@ def test_app_dashboard_uses_indexed_reading_quantities():
     } == {
         f'data.{path}#{schema}'
         for path in (
-            'reading.reporting_month',
             'book.main_genre',
             'reading.medium',
             'rating.star_band',
@@ -68,6 +67,7 @@ def test_app_dashboard_uses_indexed_reading_quantities():
         for widget in widgets
         if isinstance(widget, WidgetHistogram)
     } == {
+        f'data.reading.reporting_month#{schema}',
         f'data.reading.pages_read#{schema}',
         f'data.reading.hours_listened#{schema}',
     }

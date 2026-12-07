@@ -18,16 +18,25 @@ Widgets are taller to fit five terms, and sidebar Terms filters initially reques
 five values. Use **Show more** to see additional values or search within a filter.
 The default grid has one, two, or three widgets per row depending on screen width.
 
-In the CAWPILE distro, whole-star ratings run from 5 down to 0 and reading months
-run from newest to oldest, including when using **Show more**. The distro applies
-the packaged `gui/terms-ordering.mjs` helper to the pinned NOMAD GUI 2.0.1 release.
+**Reading records per month** is a calendar-month histogram above the Terms
+widgets. It opens on the latest 12 months in the reading log, with one bar per
+month and zero-count months included. Use **Earlier 12 months**, **Later 12
+months**, or **Ending month** to move the window, and **Latest 12 months** to
+return to the default. Select a bar to toggle that month's filter. The chart
+uses the workbook reporting month, including any explicit override, and responds
+to the app's other filters. Moving the view alone does not filter the results.
+
+In the CAWPILE distro, whole-star ratings run from 5 down to 0 and the sidebar's
+reading-month terms run from newest to oldest, including when using **Show more**.
+The distro applies the packaged `gui/terms-ordering.mjs` and
+`gui/monthly-histogram.mjs` helpers to the pinned NOMAD GUI 2.0.1 release.
 It fetches the complete rating scale and up to 10,000 month buckets, then orders
 them before selecting the visible values. Recent months with fewer readings
 remain visible. Other Terms widgets retain their default ordering.
 
 | Workbook plot | Widget or filter |
 | --- | --- |
-| Books read per month, including DNFs | Reading records by month Terms widget |
+| Books read per month, including DNFs | Reading records per month histogram, latest 12 calendar months |
 | Books DNF'ed per month | Reporting month and Status / DNF filters |
 | Pages read per month | Reporting month and Pages read filters, pages histogram |
 | Hours listened per month | Reporting month and Hours listened filters, hours histogram |
