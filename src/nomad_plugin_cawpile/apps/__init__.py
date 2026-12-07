@@ -38,9 +38,9 @@ def _widget_layout(index: int) -> dict[BreakpointEnum, Layout]:
     return {
         breakpoint: Layout(
             x=(index % per_row) * width,
-            y=(index // per_row) * 6,
+            y=(index // per_row) * 5,
             w=width,
-            h=6,
+            h=5,
         )
         for breakpoint, per_row, width in (
             (BreakpointEnum.SM, 1, 12),
