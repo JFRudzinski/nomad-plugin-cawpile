@@ -130,6 +130,9 @@ package-dir = { "" = "src" }
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+nomad_plugin_cawpile = ["gui/*.mjs"]
+
 [project.entry-points.'nomad.plugin']
 schema_package_entry_point = "nomad_plugin_cawpile.schema_packages:schema_package_entry_point"
 app_entry_point = "nomad_plugin_cawpile.apps:app_entry_point"

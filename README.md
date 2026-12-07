@@ -18,6 +18,13 @@ Widgets are taller to fit five terms, and sidebar Terms filters initially reques
 five values. Use **Show more** to see additional values or search within a filter.
 The default grid has one, two, or three widgets per row depending on screen width.
 
+In the CAWPILE distro, whole-star ratings run from 5 down to 0 and reading months
+run from newest to oldest, including when using **Show more**. The distro applies
+the packaged `gui/terms-ordering.mjs` helper to the pinned NOMAD GUI 2.0.1 release.
+It fetches the complete rating scale and up to 10,000 month buckets, then orders
+them before selecting the visible values. Recent months with fewer readings
+remain visible. Other Terms widgets retain their default ordering.
+
 | Workbook plot | Widget or filter |
 | --- | --- |
 | Books read per month, including DNFs | Reading records by month Terms widget |
@@ -123,6 +130,12 @@ uv pip install -e '.[dev]'
 You can run locally the tests:
 ```sh
 python -m pytest -sv tests
+```
+
+The dependency-free GUI ordering tests use Node.js 22 or newer.
+
+```sh
+node --test tests/gui/*.test.mjs
 ```
 
 where the `-s` and `-v` options toggle the output verbosity.
