@@ -34,22 +34,66 @@ def _terms(path: str, title: str) -> MenuItemTerms:
     )
 
 
-def _widget_layout(index: int) -> dict[BreakpointEnum, Layout]:
-    return {
-        breakpoint: Layout(
-            x=(index % per_row) * width,
-            y=(index // per_row + 1) * 5,
-            w=width,
-            h=5,
-        )
-        for breakpoint, per_row, width in (
-            (BreakpointEnum.SM, 1, 12),
-            (BreakpointEnum.MD, 2, 9),
-            (BreakpointEnum.LG, 3, 8),
-            (BreakpointEnum.XL, 3, 10),
-            (BreakpointEnum.XXL, 3, 12),
-        )
-    }
+# Rows follow the user's reviewed arrangement. The top histogram spans two
+# columns, and the final four cards use balanced pairs to avoid a lone card.
+_DASHBOARD_ROWS = (
+    ('reading.reporting_month', 'book.main_genre'),
+    ('book.publication_year_term', 'reading.medium', 'reading.acquisition'),
+    ('reading.series_or_standalone', 'reading.language_read_in', 'rating.star_band'),
+    ('book.authors.name', 'book.publisher', 'book.work_format'),
+    (
+        'tracking.author_is_poc',
+        'tracking.author_identity_details',
+        'rating.whole_star_band',
+    ),
+    (
+        'tracking.author_nationality',
+        'tracking.lgbtq_representation',
+        'book.age_category',
+    ),
+    ('reading.pages_read', 'reading.hours_listened', 'reading.is_reread'),
+    ('tracking.lgbtq_representation_details', 'book.original_language'),
+    ('tracking.author_familiarity', 'tracking.author_gender'),
+)
+_DASHBOARD_ORDER = tuple(path for row in _DASHBOARD_ROWS for path in row)
+
+
+def _dashboard_layouts() -> dict[str, dict[BreakpointEnum, Layout]]:
+    layouts = {path: {} for path in _DASHBOARD_ORDER}
+    for breakpoint, columns in (
+        (BreakpointEnum.SM, 12),
+        (BreakpointEnum.MD, 18),
+        (BreakpointEnum.LG, 24),
+        (BreakpointEnum.XL, 30),
+        (BreakpointEnum.XXL, 36),
+    ):
+        if breakpoint == BreakpointEnum.SM:
+            rows = [(path,) for path in _DASHBOARD_ORDER]
+        elif breakpoint == BreakpointEnum.MD:
+            rows = [(_DASHBOARD_ORDER[0],), (_DASHBOARD_ORDER[1],)] + [
+                _DASHBOARD_ORDER[index : index + 2]
+                for index in range(2, len(_DASHBOARD_ORDER), 2)
+            ]
+        else:
+            rows = _DASHBOARD_ROWS
+        y = 0
+        for row in rows:
+            height = 7 if 'book.main_genre' in row else 5
+            weights = (2, 1) if row == _DASHBOARD_ROWS[0] else (1,) * len(row)
+            x = 0
+            for path, weight in zip(row, weights, strict=True):
+                width = columns * weight // sum(weights)
+                layouts[path][breakpoint] = Layout(x=x, y=y, w=width, h=height)
+                x += width
+            y += height
+    return layouts
+
+
+_WIDGET_LAYOUTS = _dashboard_layouts()
+
+
+def _widget_layout(path: str) -> dict[BreakpointEnum, Layout]:
+    return _WIDGET_LAYOUTS[path]
 
 
 # Every populated workbook pie chart has a corresponding Terms widget. Numeric
@@ -250,16 +294,7 @@ app_entry_point = AppEntryPoint(
                     x=Axis(search_quantity=_quantity('reading.reporting_month')),
                     show_input=False,
                     n_bins=12,
-                    layout={
-                        breakpoint: Layout(x=0, y=0, w=width, h=5)
-                        for breakpoint, width in (
-                            (BreakpointEnum.SM, 12),
-                            (BreakpointEnum.MD, 18),
-                            (BreakpointEnum.LG, 24),
-                            (BreakpointEnum.XL, 30),
-                            (BreakpointEnum.XXL, 36),
-                        )
-                    },
+                    layout=_widget_layout('reading.reporting_month'),
                 ),
                 *[
                     WidgetTerms(
@@ -267,23 +302,23 @@ app_entry_point = AppEntryPoint(
                         search_quantity=_quantity(path),
                         show_input=False,
                         query_mode=QueryModeEnum.OR,
-                        layout=_widget_layout(index),
+                        layout=_widget_layout(path),
                     )
-                    for index, (path, title) in enumerate(_TERM_WIDGETS)
+                    for path, title in _TERM_WIDGETS
                 ],
                 WidgetHistogram(
                     title='Pages read / book length',
                     x=Axis(search_quantity=_quantity('reading.pages_read')),
                     autorange=True,
                     n_bins=20,
-                    layout=_widget_layout(len(_TERM_WIDGETS)),
+                    layout=_widget_layout('reading.pages_read'),
                 ),
                 WidgetHistogram(
                     title='Hours listened',
                     x=Axis(search_quantity=_quantity('reading.hours_listened')),
                     autorange=True,
                     n_bins=20,
-                    layout=_widget_layout(len(_TERM_WIDGETS) + 1),
+                    layout=_widget_layout('reading.hours_listened'),
                 ),
             ]
         ),

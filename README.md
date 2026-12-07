@@ -14,12 +14,18 @@ This plugin was generated with FAIRmat’s [NOMAD plugin Cookiecutter template](
 ## Workbook plots in the app
 
 The default dashboard uses native Terms widgets for the workbook's pie charts.
-Widgets are taller to fit five terms, and sidebar Terms filters initially request
-five values. Use **Show more** to see additional values or search within a filter.
-The default grid has one, two, or three widgets per row depending on screen width.
+Most Terms widgets fit five values, and sidebar Terms filters initially request
+five values. The taller genre widget shows more categories. Use **Show more** to
+see additional values or search within a filter.
 
-**Reading records per month** is a calendar-month histogram above the Terms
-widgets. It opens on the latest 12 months in the reading log, with one bar per
+On large screens, the monthly chart and genre widget share the first row, with
+the chart occupying two thirds of the width. The following rows use equal-width
+cards in the reviewed reading, book, rating, and author order. The final four
+cards form two balanced rows. All row edges and heights align. Medium screens
+use two columns below the chart and genre, and small screens use one column.
+
+**Reading records per month** is a calendar-month histogram alongside the genre
+widget on large screens. It opens on the latest 12 months in the log, with one bar per
 month and zero-count months included. Use **Earlier 12 months**, **Later 12
 months**, or **Ending month** to move the window, and **Latest 12 months** to
 return to the default. Select a bar to toggle that month's filter. The chart
