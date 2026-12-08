@@ -40,7 +40,7 @@ class HttpResponse:
 
 
 class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: PLR0913 - urllib's required override signature
+    def redirect_request(self, *args, **kwargs):
         return None
 
 

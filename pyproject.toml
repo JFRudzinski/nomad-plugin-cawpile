@@ -33,7 +33,7 @@ Repository = "https://github.com/JFRudzinski/nomad-plugin-cawpile"
 [project.optional-dependencies]
 import = ["openpyxl>=3.1,<4", "requests>=2.31"]
 dev = [
-    "ruff",
+    "ruff==0.17.6",
     "pytest",
     "structlog",
     "mkdocs",

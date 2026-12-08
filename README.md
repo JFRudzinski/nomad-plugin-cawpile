@@ -169,7 +169,9 @@ integration will need a shared coordinator or a single lookup worker.
 
 ```python
 from nomad_plugin_cawpile.metadata import (
-    BookLookupService, LookupQuery, OpenLibraryProvider,
+    BookLookupService,
+    LookupQuery,
+    OpenLibraryProvider,
 )
 
 service = BookLookupService(OpenLibraryProvider())

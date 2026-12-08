@@ -6,6 +6,7 @@ env:
   UV_VERSION: 0.9
   PYTHON_VERSION: 3.12
   UV_SYSTEM_PYTHON: true
+  RUFF_VERSION: '0.17.6'
 
 jobs:
   gui-ordering:
@@ -47,6 +48,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/ruff-action@v3
-      - run: ruff check .
-      # Uncomment the following line to enable format check
-      # - run: ruff format --check .
+        with:
+          version: ${{ env.RUFF_VERSION }}
+      - run: ruff format --check .
