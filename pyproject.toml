@@ -45,6 +45,7 @@ dev = [
 
 [project.scripts]
 cawpile-import = "nomad_plugin_cawpile.import_workbook:main"
+cawpile-books = "nomad_plugin_cawpile.metadata.cli:main"
 
 [tool.uv]
 extra-index-url = [

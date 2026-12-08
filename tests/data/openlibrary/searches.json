@@ -1,0 +1,422 @@
+{
+  "provenance": "Public Open Library API responses captured 2026-12-08; no private reading-log data. Discovery examples only; catalogue values are not asserted as authoritative.",
+  "samples": [
+    {
+      "query": {
+        "title": "Pride and Prejudice",
+        "author": "Jane Austen"
+      },
+      "response": {
+        "numFound": 250,
+        "start": 0,
+        "numFoundExact": true,
+        "num_found": 250,
+        "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+        "q": "",
+        "offset": null,
+        "docs": [
+          {
+            "author_name": [
+              "Jane Austen"
+            ],
+            "edition_count": 4042,
+            "first_publish_year": 1813,
+            "key": "/works/OL66554W",
+            "language": [
+              "eng",
+              "sin",
+              "rum",
+              "vie",
+              "guj",
+              "hun",
+              "jpn",
+              "pan",
+              "cor",
+              "kor",
+              "fin",
+              "ita",
+              "swe",
+              "ind",
+              "ger",
+              "tam",
+              "chi",
+              "por",
+              "hin",
+              "rus",
+              "dut",
+              "pol",
+              "spa",
+              "mul",
+              "cze",
+              "srp",
+              "fre"
+            ],
+            "title": "Pride and Prejudice",
+            "editions": {
+              "numFound": 3655,
+              "start": 0,
+              "numFoundExact": true,
+              "docs": [
+                {
+                  "key": "/books/OL50444320M",
+                  "title": "Pride and Prejudice",
+                  "language": [
+                    "eng"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "author_name": [
+              "Jane Austen"
+            ],
+            "edition_count": 132,
+            "first_publish_year": 1813,
+            "key": "/works/OL15165350W",
+            "language": [
+              "eng",
+              "ger",
+              "por",
+              "fre"
+            ],
+            "title": "Pride and Prejudice",
+            "editions": {
+              "numFound": 127,
+              "start": 0,
+              "numFoundExact": true,
+              "docs": [
+                {
+                  "key": "/books/OL58994672M",
+                  "title": "Pride and Prejudice",
+                  "language": [
+                    "eng"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "author_name": [
+              "Jane Austen"
+            ],
+            "edition_count": 75,
+            "first_publish_year": 1818,
+            "key": "/works/OL66512W",
+            "language": [
+              "eng",
+              "fre"
+            ],
+            "title": "Novels (Emma / Mansfield Park / Northanger Abbey / Persuasion / Pride and Prejudice / Sense and Sensibility)",
+            "editions": {
+              "numFound": 1,
+              "start": 0,
+              "numFoundExact": true,
+              "docs": [
+                {
+                  "key": "/books/OL49229933M",
+                  "title": "Emma / Mansfield Park / Northanger Abbey / Persuasion / Pride and Prejudice / Sense and Sensibility",
+                  "language": [
+                    "eng"
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "query": {
+        "title": "The Midnight Library",
+        "author": "Matt Haig"
+      },
+      "response": {
+        "numFound": 6,
+        "start": 0,
+        "numFoundExact": true,
+        "num_found": 6,
+        "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+        "q": "",
+        "offset": null,
+        "docs": [
+          {
+            "author_name": [
+              "Matt Haig"
+            ],
+            "edition_count": 27,
+            "first_publish_year": 2020,
+            "key": "/works/OL20965973W",
+            "title": "The Midnight Library",
+            "editions": {
+              "numFound": 18,
+              "start": 0,
+              "numFoundExact": true,
+              "docs": [
+                {
+                  "key": "/books/OL61174737M",
+                  "title": "The Midnight Library",
+                  "language": [
+                    "eng"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "author_name": [
+              "Matt Haig"
+            ],
+            "edition_count": 1,
+            "first_publish_year": 2021,
+            "key": "/works/OL26557354W",
+            "title": "The Comfort Book / Reasons To Stay Alive / The Midnight Library",
+            "editions": {
+              "numFound": 1,
+              "start": 0,
+              "numFoundExact": true,
+              "docs": [
+                {
+                  "key": "/books/OL35939514M",
+                  "title": "The Comfort Book / Reasons To Stay Alive / The Midnight Library"
+                }
+              ]
+            }
+          },
+          {
+            "author_name": [
+              "Matt Haig"
+            ],
+            "edition_count": 1,
+            "first_publish_year": 2022,
+            "key": "/works/OL31941365W",
+            "title": "The Midnight Library, The Comfort Book [Hardcover] 2 Books Collection Set By Matt Haig",
+            "editions": {
+              "numFound": 1,
+              "start": 0,
+              "numFoundExact": true,
+              "docs": [
+                {
+                  "key": "/books/OL43657404M",
+                  "title": "The Midnight Library, The Comfort Book [Hardcover] 2 Books Collection Set By Matt Haig"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "query": {
+        "title": "Der kleine Prinz",
+        "author": "Antoine de Saint-Exupéry"
+      },
+      "response": {
+        "numFound": 30,
+        "start": 0,
+        "numFoundExact": true,
+        "num_found": 30,
+        "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+        "q": "",
+        "offset": null,
+        "docs": [
+          {
+            "author_name": [
+              "Antoine de Saint-Exupéry"
+            ],
+            "edition_count": 1,
+            "first_publish_year": 2021,
+            "key": "/works/OL27040885W",
+            "title": "Der Kleine Prinz / Di Likl Prins",
+            "editions": {
+              "numFound": 1,
+              "start": 0,
+              "numFoundExact": true,
+              "docs": [
+                {
+                  "key": "/books/OL36660197M",
+                  "title": "Der Kleine Prinz / Di Likl Prins"
+                }
+              ]
+            }
+          },
+          {
+            "author_name": [
+              "Antoine de Saint-Exupéry"
+            ],
+            "edition_count": 1,
+            "first_publish_year": 2012,
+            "key": "/works/OL20383071W",
+            "title": "Der Kleine Prinz",
+            "editions": {
+              "numFound": 1,
+              "start": 0,
+              "numFoundExact": true,
+              "docs": [
+                {
+                  "key": "/books/OL27598808M",
+                  "title": "Der Kleine Prinz"
+                }
+              ]
+            }
+          },
+          {
+            "author_name": [
+              "Antoine de Saint-Exupéry"
+            ],
+            "edition_count": 1,
+            "first_publish_year": 2015,
+            "key": "/works/OL31231297W",
+            "title": "Der kleine Prinz - Tunkalenmaane. Soninke",
+            "editions": {
+              "numFound": 1,
+              "start": 0,
+              "numFoundExact": true,
+              "docs": [
+                {
+                  "key": "/books/OL42889980M",
+                  "title": "Der kleine Prinz - Tunkalenmaane. Soninke"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "query": {
+        "title": "The Midnight Library"
+      },
+      "response": {
+        "numFound": 32,
+        "start": 0,
+        "numFoundExact": true,
+        "num_found": 32,
+        "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+        "q": "",
+        "offset": null,
+        "docs": [
+          {
+            "author_key": [
+              "OL1416857A"
+            ],
+            "author_name": [
+              "Matt Haig"
+            ],
+            "first_publish_year": 2020,
+            "key": "/works/OL20965973W",
+            "title": "The Midnight Library",
+            "editions": {
+              "numFound": 18,
+              "start": 0,
+              "numFoundExact": true,
+              "docs": [
+                {
+                  "key": "/books/OL61174737M",
+                  "title": "The Midnight Library",
+                  "language": [
+                    "eng"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "author_key": [
+              "OL5159028A"
+            ],
+            "author_name": [
+              "Kazuno Kohara"
+            ],
+            "first_publish_year": 2013,
+            "key": "/works/OL19980801W",
+            "title": "The midnight library",
+            "editions": {
+              "numFound": 4,
+              "start": 0,
+              "numFoundExact": true,
+              "docs": [
+                {
+                  "key": "/books/OL27160943M",
+                  "title": "The midnight library",
+                  "language": [
+                    "eng"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "author_key": [
+              "OL10122938A"
+            ],
+            "author_name": [
+              "Moscow Press"
+            ],
+            "first_publish_year": 2021,
+            "key": "/works/OL27000448W",
+            "title": "Summary of the Midnight Library by Matt Haig",
+            "editions": {
+              "numFound": 1,
+              "start": 0,
+              "numFoundExact": true,
+              "docs": [
+                {
+                  "key": "/books/OL36600923M",
+                  "title": "Summary of the Midnight Library by Matt Haig",
+                  "language": [
+                    "eng"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "author_key": [
+              "OL1416857A"
+            ],
+            "author_name": [
+              "Matt Haig"
+            ],
+            "first_publish_year": 2021,
+            "key": "/works/OL26557354W",
+            "title": "The Comfort Book / Reasons To Stay Alive / The Midnight Library",
+            "editions": {
+              "numFound": 1,
+              "start": 0,
+              "numFoundExact": true,
+              "docs": [
+                {
+                  "key": "/books/OL35939514M",
+                  "title": "The Comfort Book / Reasons To Stay Alive / The Midnight Library"
+                }
+              ]
+            }
+          },
+          {
+            "author_key": [
+              "OL1416857A"
+            ],
+            "author_name": [
+              "Matt Haig"
+            ],
+            "first_publish_year": 2022,
+            "key": "/works/OL31941365W",
+            "title": "The Midnight Library, The Comfort Book [Hardcover] 2 Books Collection Set By Matt Haig",
+            "editions": {
+              "numFound": 1,
+              "start": 0,
+              "numFoundExact": true,
+              "docs": [
+                {
+                  "key": "/books/OL43657404M",
+                  "title": "The Midnight Library, The Comfort Book [Hardcover] 2 Books Collection Set By Matt Haig"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

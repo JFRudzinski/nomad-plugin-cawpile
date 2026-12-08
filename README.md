@@ -79,6 +79,66 @@ Whole stars use the workbook's independent score ranges rather than rounded
 half stars. Publication-year terms are derived from the numeric year. Reprocess
 existing entries after installing this update to populate these derived fields.
 
+## Look up book metadata (read-only preview)
+
+Open Library lookup is available as a reusable Python service and a command.
+It is independent of NOMAD archives and the ELN, so a future submission dashboard
+can call the same service. Form actions and applying changes are the next checkpoint.
+
+A title alone is sufficient:
+
+```sh
+cawpile-books search --title 'The Midnight Library' --limit 5
+```
+
+Optional `--author`, `--publisher`, `--language`, `--year`, and `--medium` hints
+rerank the returned shortlist. They do not exclude results at the provider, since
+existing metadata may be inaccurate. Search returns at most 25 work candidates;
+a truncated shortlist can miss the intended book. Ranking scores are heuristics,
+not match probabilities. Same-title works remain separate. Collections and
+apparent summaries/study guides are flagged and ranked lower unless requested.
+
+Work discovery does not identify the edition read. List editions of a selected
+work, then retrieve a selected edition and its linked work/author details:
+
+```sh
+cawpile-books editions --record-id /works/OL20965973W --limit 5
+cawpile-books resolve --record-id /books/OL32532668M
+cawpile-books search --isbn '0-14-032872-6'
+```
+
+All operations produce JSON proposals requiring selection, with source snapshots,
+retrieval times, SHA-256 fingerprints, match evidence, and warnings. Edition year,
+first publication year, edition language, and catalog page count are distinct.
+Original language and personal reading fields are not inferred. No operation
+uploads, applies changes, or modifies a NOMAD entry. `--output PATH` creates a
+report and refuses to overwrite an existing file. Reports for personal searches
+should stay outside Git repositories. Errors use a nonzero exit status; an empty
+search result is a successful `no_matches` response.
+
+The provider uses HTTPS JSON endpoints, validates ISBN check digits, limits linked
+author reads to five, and fetches one page at a time. It shares a conservative
+one-request-per-second limiter across clients in the same process, including
+redirects and retries. Each client caches up to 32 responses for 24 hours (missing
+records for at most five minutes). Retries and response sizes are bounded, and
+long `Retry-After` delays return a retryable failure rather than retrying early.
+Set `CAWPILE_BOOKS_USER_AGENT` to identify the application and its contact before
+regular use. Cache and rate limiting are process-local; multiworker action
+integration will need a shared coordinator or a single lookup worker.
+[Open Library API usage](https://openlibrary.org/developers/api).
+
+```python
+from nomad_plugin_cawpile.metadata import (
+    BookLookupService, LookupQuery, OpenLibraryProvider,
+)
+
+service = BookLookupService(OpenLibraryProvider())
+report = service.lookup(LookupQuery(title='The Midnight Library')).to_dict()
+```
+
+Provider and matching tests run offline, including frozen public catalogue
+examples. The real reading log is not part of the test fixtures.
+
 ## Import a workbook
 
 Install the optional importer dependencies with `uv pip install -e '.[import]'`.
