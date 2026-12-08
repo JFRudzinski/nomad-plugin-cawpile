@@ -23,7 +23,8 @@ maintainers = [
 ]
 license = { file = "LICENSE" }
 dependencies = [
-    "nomad-lab>=2.0.1"
+    "nomad-lab>=2.0.1",
+    "temporalio>=1.27.2,<2",
 ]
 
 [project.urls]
@@ -137,6 +138,7 @@ nomad_plugin_cawpile = ["gui/*.mjs"]
 [project.entry-points.'nomad.plugin']
 schema_package_entry_point = "nomad_plugin_cawpile.schema_packages:schema_package_entry_point"
 app_entry_point = "nomad_plugin_cawpile.apps:app_entry_point"
+book_metadata_action = "nomad_plugin_cawpile.actions:book_metadata_action"
 
 [tool.cruft]
 # Avoid updating workflow files, this leads to permissions issues

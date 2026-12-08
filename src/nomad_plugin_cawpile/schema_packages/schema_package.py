@@ -2,7 +2,7 @@ from datetime import date
 from typing import TYPE_CHECKING
 
 from nomad.datamodel.data import ArchiveSection, EntryData, UseCaseElnCategory
-from nomad.metainfo import MEnum, Quantity, SchemaPackage, Section, SubSection
+from nomad.metainfo import JSON, MEnum, Quantity, SchemaPackage, Section, SubSection
 from nomad.metainfo.data_type import m_int32
 
 if TYPE_CHECKING:
@@ -122,6 +122,18 @@ class BookDetails(ArchiveSection):
         a_eln={'component': 'EnumEditQuantity'},
     )
     original_language = Quantity(type=str, a_eln={'component': 'StringEditQuantity'})
+    edition_language = Quantity(
+        type=str,
+        label='Edition language (ISO code)',
+        description='Language code for a selected catalogue edition; separate from the work’s original language and the language you read in.',
+        a_eln={'component': 'StringEditQuantity'},
+    )
+    first_publication_year = Quantity(
+        type=int,
+        label='First publication year of work',
+        description='First publication of the work, distinct from the selected edition’s publication year.',
+        a_eln={'component': 'NumberEditQuantity', 'minValue': 1},
+    )
     translator = Quantity(type=str, a_eln={'component': 'StringEditQuantity'})
     catalog_page_count = Quantity(
         type=int,
@@ -383,19 +395,182 @@ class ReadingTracking(ArchiveSection):
     author_nationality = Quantity(type=str, a_eln={'component': 'StringEditQuantity'})
 
 
+def _lookup_button(label, description):
+    return Quantity(
+        type=bool,
+        description=description,
+        a_eln={'component': 'ActionEditQuantity', 'label': label},
+    )
+
+
+class BookLookupCandidate(ArchiveSection):
+    m_def = Section(label='Book candidate')
+    position = Quantity(type=int, label='Candidate number')
+    title = Quantity(type=str)
+    authors = Quantity(type=str)
+    kind = Quantity(type=str, label='Work or edition')
+    record_id = Quantity(type=str, label='Catalogue identifier')
+    source_url = Quantity(type=str, label='Source URL')
+    publication_year = Quantity(type=int, label='Edition publication year')
+    publisher = Quantity(type=str)
+    language = Quantity(type=str, label='Edition language')
+    format = Quantity(type=str)
+    warnings = Quantity(type=str)
+
+
+class BookMetadataChange(ArchiveSection):
+    m_def = Section(
+        label='Proposed field change', a_display={'visible': {'exclude': ['field']}}
+    )
+    field = Quantity(type=str)
+    label = Quantity(type=str, label='Book field')
+    current_display = Quantity(type=str, label='Current value')
+    proposed_display = Quantity(type=str, label='Proposed value')
+    accept = Quantity(
+        type=bool, label='Apply this change', a_eln={'component': 'BoolEditQuantity'}
+    )
+
+
+class BookMetadataLookup(ArchiveSection):
+    m_def = Section(
+        label='Find book metadata',
+        description='Find candidates, select a work or edition, load the result, and review the checked field changes before applying. Existing metadata may be inaccurate; author and other search hints are optional.',
+        a_display={
+            'visible': {
+                'exclude': [
+                    'command_receipt',
+                    'request',
+                    'request_fingerprint',
+                    'lookup_query_fingerprint',
+                    'result',
+                    'preview',
+                    'history',
+                    'edition_work_id',
+                    'accepted_sources',
+                ]
+            }
+        },
+    )
+    query_title = Quantity(
+        type=str,
+        label='Search title (optional override)',
+        description='Leave empty to use the title in Book metadata. A title alone is sufficient.',
+        a_eln={'component': 'StringEditQuantity'},
+    )
+    query_author = Quantity(
+        type=str,
+        label='Optional author hint',
+        a_eln={'component': 'StringEditQuantity'},
+    )
+    query_isbn = Quantity(
+        type=str,
+        label='ISBN lookup instead of title search',
+        a_eln={'component': 'StringEditQuantity'},
+    )
+    query_language = Quantity(
+        type=str,
+        label='Optional edition-language hint',
+        a_eln={'component': 'StringEditQuantity'},
+    )
+    query_publisher = Quantity(
+        type=str,
+        label='Optional publisher hint',
+        a_eln={'component': 'StringEditQuantity'},
+    )
+    query_publication_year = Quantity(
+        type=int,
+        label='Optional edition-year hint',
+        a_eln={'component': 'NumberEditQuantity', 'minValue': 1},
+    )
+    query_medium = Quantity(
+        type=str,
+        label='Optional medium hint',
+        a_eln={'component': 'StringEditQuantity'},
+    )
+    result_limit = Quantity(
+        type=int,
+        default=10,
+        label='Candidates per page',
+        a_eln={'component': 'NumberEditQuantity', 'minValue': 1, 'maxValue': 25},
+    )
+    find_candidates = _lookup_button(
+        'Find book candidates', 'Start an explicit Open Library title or ISBN lookup.'
+    )
+    workflow_status = Quantity(type=str, label='Lookup status')
+    workflow_id = Quantity(type=str, label='NOMAD action identifier')
+    message = Quantity(type=str, label='Metadata lookup message')
+    load_results = _lookup_button(
+        'Load lookup results',
+        'Collect the saved result of this entry’s action; does not query Open Library.',
+    )
+    candidates = SubSection(section_def=BookLookupCandidate, repeats=True)
+    selected_candidate = Quantity(
+        type=int,
+        default=1,
+        label='Selected candidate number',
+        a_eln={'component': 'NumberEditQuantity', 'minValue': 1, 'maxValue': 25},
+    )
+    edition_page = Quantity(
+        type=int,
+        default=1,
+        label='Edition page',
+        description='Start at page 1. Increase this number and use Show editions to view the next page.',
+        a_eln={'component': 'NumberEditQuantity', 'minValue': 1},
+    )
+    show_editions = _lookup_button(
+        'Show editions of selected work',
+        'List a page of editions belonging to the selected work.',
+    )
+    review_candidate = _lookup_button(
+        'Review selected book',
+        'Resolve the selected work or edition through the reusable lookup action.',
+    )
+    changes = SubSection(section_def=BookMetadataChange, repeats=True)
+    refresh_preview = _lookup_button(
+        'Refresh saved preview',
+        'Rebuild field proposals from the stored source after a local edit; does not query Open Library.',
+    )
+    apply_changes = _lookup_button(
+        'Apply checked changes',
+        'Apply only checked bibliographic changes and retain their source history.',
+    )
+    command_receipt = Quantity(type=str)
+    edition_work_id = Quantity(type=str)
+    request = Quantity(type=JSON)
+    request_fingerprint = Quantity(type=str)
+    lookup_query_fingerprint = Quantity(type=str)
+    result = Quantity(type=JSON)
+    preview = Quantity(type=JSON)
+    history = Quantity(type=JSON)
+    accepted_sources = Quantity(type=JSON)
+
+    def normalize(self, archive: 'EntryArchive', logger: 'BoundLogger') -> None:
+        super().normalize(archive, logger)
+        from nomad_plugin_cawpile.metadata.eln import normalize_lookup
+
+        normalize_lookup(self, archive, logger)
+
+
 class BookReading(EntryData):
     """One reading of a book, with optional CAWPILE scores."""
 
     m_def = Section(
         label='CAWPILE Book Reading',
         categories=[UseCaseElnCategory],
-        a_template={'book': {}, 'reading': {}, 'rating': {}, 'tracking': {}},
+        a_template={
+            'book': {},
+            'reading': {},
+            'rating': {},
+            'tracking': {},
+            'metadata_lookup': {},
+        },
     )
 
     book = SubSection(section_def=BookDetails)
     reading = SubSection(section_def=ReadingDetails)
     rating = SubSection(section_def=CAWPILERating)
     tracking = SubSection(section_def=ReadingTracking)
+    metadata_lookup = SubSection(section_def=BookMetadataLookup)
 
 
 m_package.__init_metainfo__()

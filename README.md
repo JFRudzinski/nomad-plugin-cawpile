@@ -83,7 +83,47 @@ existing entries after installing this update to populate these derived fields.
 
 Open Library lookup is available as a reusable Python service and a command.
 It is independent of NOMAD archives and the ELN, so a future submission dashboard
-can call the same service. Form actions and applying changes are the next checkpoint.
+can call the same service. A registered NOMAD action and native ELN review controls
+provide the workflow described below.
+
+### Use the reading form
+
+Create a **CAWPILE Book Reading**, enter its title, and open **Find book metadata**.
+For an older entry, add that optional subsection before using its controls.
+
+1. Click **Find book candidates**, then **Load lookup results** once the action finishes.
+   A title alone is sufficient. Search overrides and hints are optional.
+2. Set **Selected candidate number**. Use **Show editions of selected work** and
+   **Load lookup results** to explore editions. **Edition page** starts at one.
+   A work match can be reviewed without selecting an edition, but supplies no
+   edition-specific ISBN, publisher, page count, language, or publication year.
+3. Click **Review selected book**, then **Load lookup results** to see proposals.
+4. Review the current/proposed values and **Apply this change** checkboxes.
+   Empty fields are checked initially; replacements of populated fields are not.
+   Click **Apply checked changes** to accept the checked changes.
+
+If book metadata changes after previewing, **Refresh saved preview** rebuilds the
+proposals from the saved source. Changing search inputs requires a new lookup.
+Personal reading details, scores, reviews, genres, and identity tracking are
+preserved. Catalogue subjects do not replace personal genre choices. Accepted
+changes retain their previous values and per-field provenance, and accepted
+source snapshots remain available after subsequent lookups.
+
+The form launches `nomad_plugin_cawpile.actions:book_metadata_action`; a future
+dashboard can launch this same action with `BookLookupRequest`. Supported
+operations are `search`, `editions`, and `resolve`. The action only returns
+metadata. Review/apply logic is separately reusable from `metadata.enrichment`.
+The native ELN consumes and saves button triggers before dispatch, so reopening,
+ordinary saves, and reprocessing cannot repeat a completed button request.
+A crash after dispatch may leave an action visible in NOMAD Actions without its
+ID saved in the entry; it requires an explicit new request rather than automatic
+redispatch. Results are checked against the owning user, project, reading entry,
+and request before loading. ELN actions use the project's main-author identity,
+following NOMAD's schema-action pattern; direct action requests use the signed-in
+user. A deployment needs one CPU lookup worker/executor to preserve the shared
+rate limit. The CAWPILE distro configures this single executor.
+
+### Use the read-only command
 
 A title alone is sufficient:
 

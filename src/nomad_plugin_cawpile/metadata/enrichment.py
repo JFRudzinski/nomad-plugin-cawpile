@@ -1,0 +1,199 @@
+"""Pure review/apply operations shared by ELNs and future submission dashboards."""
+
+import copy
+import json
+from datetime import UTC, datetime
+
+from nomad_plugin_cawpile.metadata.models import fingerprint
+
+FIELD_LABELS = {
+    'title': 'Title',
+    'authors': 'Authors',
+    'publisher': 'Publisher',
+    'isbn': 'ISBN',
+    'publication_year': 'Publication year of selected edition',
+    'first_publication_year': 'First publication year of work',
+    'edition_language': 'Edition language (ISO code)',
+    'catalog_page_count': 'Catalog page count',
+}
+DERIVED_FIELDS = {'author_display', 'publication_year_term'}
+
+
+class ReviewError(ValueError):
+    pass
+
+
+def book_fingerprint(book: dict) -> str:
+    return fingerprint(
+        {
+            k: v
+            for k, v in book.items()
+            if k not in DERIVED_FIELDS and not k.startswith('m_')
+        }
+    )
+
+
+def display(value):
+    if value in (None, '', []):
+        return '(empty)'
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list) and all(
+        isinstance(v, dict) and 'name' in v for v in value
+    ):
+        return '; '.join(v['name'] for v in value)
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _validate_report(report):
+    if not isinstance(report, dict):
+        raise ReviewError('Resolve one selected candidate before reviewing changes.')
+    if report.get('operation') != 'resolve' or len(report.get('candidates', [])) != 1:
+        raise ReviewError('Resolve one selected candidate before reviewing changes.')
+    if report.get('status') != 'candidates':
+        raise ReviewError('The selected book did not return usable metadata.')
+    for source in report.get('sources', []):
+        if source.get('sha256') != fingerprint(source.get('data')):
+            raise ReviewError(
+                'The saved source snapshot changed. Resolve the candidate again.'
+            )
+    if not report.get('sources'):
+        raise ReviewError('The selected candidate has no saved source snapshot.')
+    return report['candidates'][0]
+
+
+def _origins(field, candidate, sources):
+    record_id = candidate['record_id']
+    metadata = candidate['metadata']
+    if field == 'authors':
+        keys = set(metadata.get('author_ids', []))
+        selected = [s for s in sources if s['data'].get('key') in keys]
+        pointer = '/name'
+    elif field == 'first_publication_year':
+        keys = set(metadata.get('work_ids', []))
+        selected = [s for s in sources if s['data'].get('key') in keys]
+        pointer = '/first_publish_date'
+    else:
+        selected = [s for s in sources if s['data'].get('key') == record_id]
+        pointer = {
+            'title': '/title',
+            'publisher': '/publishers',
+            'isbn': '/isbn_13 or /isbn_10',
+            'publication_year': '/publish_date',
+            'catalog_page_count': '/number_of_pages',
+            'edition_language': '/languages',
+        }[field]
+    if not selected:
+        raise ReviewError(f'The proposed {field} has no matching source record.')
+    return {
+        'provider': candidate['provider'],
+        'record_id': record_id,
+        'scope': candidate['scope'],
+        'records': [
+            {
+                'url': s['url'],
+                'sha256': s['sha256'],
+                'retrieved_at': s['retrieved_at'],
+                'pointer': pointer,
+            }
+            for s in selected
+        ],
+    }
+
+
+def build_preview(book: dict, report: dict) -> dict:
+    candidate = _validate_report(report)
+    metadata = candidate['metadata']
+    values = {'title': metadata.get('title')}
+    warnings = candidate.get('warnings', [])
+    if metadata.get('authors') and not any(
+        w in warnings
+        for w in (
+            'author_fetch_limit_reached',
+            'author_not_resolved',
+            'linked_author_not_found',
+            'author_name_missing',
+        )
+    ):
+        values['authors'] = [{'name': name} for name in metadata['authors']]
+    if metadata.get('first_publication_year') is not None:
+        values['first_publication_year'] = metadata['first_publication_year']
+    if candidate['scope'] == 'edition':
+        if metadata.get('publishers'):
+            values['publisher'] = '; '.join(metadata['publishers'])
+        if len(metadata.get('isbns', [])) == 1:
+            values['isbn'] = metadata['isbns'][0]
+        if len(metadata.get('edition_languages', [])) == 1:
+            values['edition_language'] = metadata['edition_languages'][0]
+        for field, key in (
+            ('publication_year', 'edition_publication_year'),
+            ('catalog_page_count', 'catalog_page_count'),
+        ):
+            if metadata.get(key) is not None:
+                values[field] = metadata[key]
+    changes = []
+    for field, proposed in values.items():
+        current = copy.deepcopy(book.get(field))
+        if proposed is None or current == proposed:
+            continue
+        changes.append(
+            {
+                'field': field,
+                'label': FIELD_LABELS[field],
+                'current_value': current,
+                'proposed_value': copy.deepcopy(proposed),
+                'current_display': display(current),
+                'proposed_display': display(proposed),
+                'accept': current in (None, '', []),
+                'source': _origins(field, candidate, report['sources']),
+            }
+        )
+    return {
+        'book_fingerprint': book_fingerprint(book),
+        'report_fingerprint': fingerprint(report),
+        'changes': changes,
+    }
+
+
+def apply_preview(
+    book: dict, report: dict, preview: dict, *, now=None
+) -> tuple[dict, list[dict]]:
+    if preview.get('book_fingerprint') != book_fingerprint(book):
+        raise ReviewError(
+            'Book metadata changed since this preview. Refresh the preview before applying.'
+        )
+    expected = build_preview(book, report)
+    if preview.get('report_fingerprint') != expected['report_fingerprint']:
+        raise ReviewError(
+            'The selected source changed. Refresh the preview before applying.'
+        )
+    supplied = preview.get('changes', [])
+    if len({c.get('field') for c in supplied}) != len(supplied):
+        raise ReviewError('Duplicate fields in the preview.')
+    expected_by_field = {c['field']: c for c in expected['changes']}
+    updated, history = copy.deepcopy(book), []
+    accepted_at = (now or datetime.now(UTC)).isoformat()
+    for change in supplied:
+        original = expected_by_field.get(change.get('field'))
+        if original is None or {k: v for k, v in change.items() if k != 'accept'} != {
+            k: v for k, v in original.items() if k != 'accept'
+        }:
+            raise ReviewError(
+                'A proposed value changed. Refresh the preview before applying.'
+            )
+        if change.get('accept') is not True:
+            continue
+        field = change['field']
+        updated[field] = copy.deepcopy(change['proposed_value'])
+        history.append(
+            {
+                'field': field,
+                'label': FIELD_LABELS[field],
+                'accepted_at': accepted_at,
+                'previous_value': copy.deepcopy(change['current_value']),
+                'accepted_value': copy.deepcopy(change['proposed_value']),
+                'source': copy.deepcopy(change['source']),
+                'report_fingerprint': preview['report_fingerprint'],
+            }
+        )
+    return updated, history

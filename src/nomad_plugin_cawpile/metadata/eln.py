@@ -1,0 +1,373 @@
+"""Durable ELN command bridge; provider requests belong to the registered action."""
+
+import copy
+import uuid
+
+from nomad_plugin_cawpile.actions import ACTION_ID
+from nomad_plugin_cawpile.actions.models import BookLookupRequest
+from nomad_plugin_cawpile.metadata.enrichment import (
+    ReviewError,
+    apply_preview,
+    build_preview,
+)
+from nomad_plugin_cawpile.metadata.models import LookupQuery, fingerprint
+
+COMMANDS = (
+    'find_candidates',
+    'show_editions',
+    'review_candidate',
+    'load_results',
+    'refresh_preview',
+    'apply_changes',
+)
+QUERY_FIELDS = (
+    'title',
+    'author',
+    'isbn',
+    'language',
+    'publisher',
+    'publication_year',
+    'medium',
+)
+
+
+def entry_query(document):
+    data = document.get('data', {})
+    state = data.get('metadata_lookup', {})
+    values = {name: state.get(f'query_{name}') for name in QUERY_FIELDS}
+    values['title'] = values['title'] or data.get('book', {}).get('title')
+    return LookupQuery(**values)
+
+
+def candidate_rows(report):
+    rows = []
+    for index, candidate in enumerate(report.get('candidates', []), 1):
+        metadata = candidate['metadata']
+        rows.append(
+            {
+                'position': index,
+                'title': metadata['title'],
+                'authors': '; '.join(metadata.get('authors', [])) or '(not resolved)',
+                'kind': candidate['scope'],
+                'record_id': candidate['record_id'],
+                'source_url': candidate['url'],
+                'publication_year': metadata.get('edition_publication_year'),
+                'publisher': '; '.join(metadata.get('publishers', [])),
+                'language': ', '.join(metadata.get('edition_languages', [])),
+                'format': metadata.get('physical_format'),
+                'warnings': ', '.join(candidate.get('warnings', [])),
+            }
+        )
+    return rows
+
+
+def selected_record(state):
+    candidates = (state.get('result') or {}).get('candidates', [])
+    position = state.get('selected_candidate', 1)
+    if type(position) is not int or not 1 <= position <= len(candidates):
+        raise ReviewError('Choose a candidate number from the current results.')
+    return candidates[position - 1]
+
+
+def _show_preview(document):
+    state = document['data']['metadata_lookup']
+    preview = build_preview(document['data'].get('book', {}), state['result'])
+    state['preview'] = preview
+    state['changes'] = [
+        {
+            k: change[k]
+            for k in ('field', 'label', 'current_display', 'proposed_display', 'accept')
+        }
+        for change in preview['changes']
+    ]
+    state['message'] = (
+        'Review the proposed changes. Empty fields are checked; existing values change only when checked.'
+        if preview['changes']
+        else 'No bibliographic changes are proposed.'
+    )
+
+
+def _checked_preview(state):
+    preview = copy.deepcopy(state.get('preview', {}))
+    expected = {c['field']: c for c in preview.get('changes', [])}
+    rows = state.get('changes', [])
+    if len({r.get('field') for r in rows}) != len(rows) or len(rows) != len(expected):
+        raise ReviewError('The preview rows changed. Refresh the preview.')
+    for row in rows:
+        original = expected.get(row.get('field'))
+        if original is None or any(
+            row.get(k) != original[k]
+            for k in ('label', 'current_display', 'proposed_display')
+        ):
+            raise ReviewError('The displayed proposal changed. Refresh the preview.')
+        original['accept'] = row.get('accept') is True
+    return preview
+
+
+def _current_results(document):
+    state = document['data']['metadata_lookup']
+    if state.get('lookup_query_fingerprint') != entry_query(document).fingerprint:
+        raise ReviewError(
+            'Search inputs changed. Find candidates again before using these results.'
+        )
+
+
+def _start(document, command, gateway):
+    state = document['data']['metadata_lookup']
+    if state.get('workflow_id') and state.get('workflow_status') in (
+        'PENDING',
+        'RUNNING',
+    ):
+        status, _ = gateway.poll(state['workflow_id'])
+        if status in ('PENDING', 'RUNNING'):
+            raise ReviewError(
+                'A lookup is still running. Load its results before starting another.'
+            )
+    query = entry_query(document)
+    operation, record_id = 'search', None
+    if command != 'find_candidates':
+        _current_results(document)
+        candidate = selected_record(state)
+        record_id = candidate['record_id']
+        operation = 'editions' if command == 'show_editions' else 'resolve'
+        if operation == 'editions' and candidate['scope'] != 'work':
+            record_id = state.get('edition_work_id')
+            if not record_id or record_id not in candidate['metadata'].get(
+                'work_ids', []
+            ):
+                raise ReviewError(
+                    'Select a work to list its editions, or review the selected edition.'
+                )
+    page = state.get('edition_page') or 1
+    if type(page) is not int or page < 1:
+        raise ReviewError('Edition page must be a positive whole number.')
+    request = BookLookupRequest(
+        user_id=gateway.user_id,
+        upload_id=gateway.upload_id,
+        entry_id=gateway.entry_id,
+        operation=operation,
+        record_id=record_id,
+        **{name: getattr(query, name) for name in QUERY_FIELDS},
+        limit=state.get('result_limit') or 10,
+        offset=(page - 1) * (state.get('result_limit') or 10)
+        if operation == 'editions'
+        else 0,
+    )
+    state.update(
+        request=request.model_dump(),
+        request_fingerprint=request.fingerprint,
+        lookup_query_fingerprint=query.fingerprint,
+        workflow_id=gateway.start(request),
+        workflow_status='PENDING',
+        message='Lookup started. Use Load lookup results to collect the result.',
+        preview=None,
+        changes=[],
+        result=None,
+        candidates=[],
+        edition_work_id=record_id
+        if operation == 'editions'
+        else state.get('edition_work_id')
+        if operation == 'resolve'
+        else None,
+    )
+
+
+def _load(document, gateway):
+    state = document['data']['metadata_lookup']
+    if not state.get('workflow_id'):
+        raise ReviewError('Start a lookup first.')
+    status, report = gateway.poll(state['workflow_id'])
+    state['workflow_status'] = status
+    if status != 'COMPLETED':
+        state['message'] = (
+            f'Lookup is {status.lower()}. Load results again when it has finished.'
+        )
+        return
+    if not isinstance(report, dict) or report.get('request_fingerprint') != state.get(
+        'request_fingerprint'
+    ):
+        raise ReviewError('The lookup result does not belong to this request.')
+    _current_results(document)
+    if report.get('status') == 'error':
+        state['message'] = (
+            f'Lookup unavailable: {report.get("message", "Try again later.")}'
+        )
+        return
+    state.update(
+        result=report,
+        candidates=candidate_rows(report),
+        selected_candidate=1,
+        preview=None,
+        changes=[],
+    )
+    if report.get('operation') == 'resolve' and report.get('candidates'):
+        _show_preview(document)
+    else:
+        total, count = report.get('total'), len(report.get('candidates', []))
+        state['message'] = f'{count} candidates displayed' + (
+            f' of {total}.' if total is not None else '.'
+        )
+        state['message'] += (
+            ' Choose a candidate number, then show its editions or review it.'
+            if count
+            else ' Try a different title or ISBN.'
+        )
+
+
+def _perform(document, command, gateway):
+    state = document['data']['metadata_lookup']
+    if command in ('find_candidates', 'show_editions', 'review_candidate'):
+        _start(document, command, gateway)
+    elif command == 'load_results':
+        _load(document, gateway)
+    elif command == 'refresh_preview':
+        _current_results(document)
+        _show_preview(document)
+    else:
+        _current_results(document)
+        book, history = apply_preview(
+            document['data'].get('book', {}),
+            state.get('result', {}),
+            _checked_preview(state),
+        )
+        document['data']['book'] = book
+        state['history'] = [*(state.get('history') or []), *history]
+        if history:
+            sources = dict(state.get('accepted_sources') or {})
+            for source in state['result']['sources']:
+                sources.setdefault(source['sha256'], copy.deepcopy(source))
+            state['accepted_sources'] = sources
+        state.update(
+            preview=None,
+            changes=[],
+            message=f'Applied {len(history)} selected changes. Source snapshots are saved with this entry.',
+        )
+
+
+def run_command(store, gateway):
+    """Consume and save the trigger BEFORE launching any action or polling it.
+
+    A crash after launch may leave an orphaned action visible in NOMAD Actions;
+    reprocessing the raw entry cannot launch another catalogue lookup.
+    """
+    original = store.load()
+    document = copy.deepcopy(original)
+    state = document.setdefault('data', {}).setdefault('metadata_lookup', {})
+    commands = [name for name in COMMANDS if state.get(name) is True]
+    if not commands:
+        return document
+    for name in COMMANDS:
+        state[name] = False
+    state.update(
+        command_receipt=str(uuid.uuid4()),
+        message='Processing the requested metadata operation.',
+    )
+    store.save(original, document)
+    claimed = copy.deepcopy(document)
+    try:
+        if len(commands) != 1:
+            raise ReviewError('Use one metadata action at a time.')
+        updated = copy.deepcopy(document)
+        _perform(updated, commands[0], gateway)
+        document = updated
+    except Exception as error:
+        state['message'] = f'Metadata operation failed: {error}'
+    store.save(claimed, document)
+    return document
+
+
+class RawEntryStore:
+    """NOMAD's own context reads/writes; no direct database mutations."""
+
+    def __init__(self, context, mainfile):
+        if not mainfile.endswith('.archive.json'):
+            raise ReviewError(
+                'Metadata actions currently require a JSON archive entry.'
+            )
+        self.context, self.mainfile = context, mainfile
+
+    def load(self):
+        with self.context.update_entry(self.mainfile) as document:
+            return copy.deepcopy(document)
+
+    def save(self, expected, updated):
+        with self.context.update_entry(
+            self.mainfile, write=True, process=False
+        ) as current:
+            if fingerprint(current) != fingerprint(expected):
+                raise ReviewError(
+                    'The raw entry changed during this operation. Reload before trying again.'
+                )
+            current.clear()
+            current.update(copy.deepcopy(updated))
+
+
+class NomadActionGateway:
+    def __init__(self, archive):
+        self.user_id = archive.m_context.upload.main_author
+        self.upload_id, self.entry_id = (
+            archive.metadata.upload_id,
+            archive.metadata.entry_id,
+        )
+
+    def start(self, request):
+        from nomad.actions.manager import start_action
+
+        return start_action(action_id=ACTION_ID, data=request)
+
+    def poll(self, workflow_id):
+        from nomad.actions.manager import (
+            action_service,
+            get_action_result,
+            get_action_status,
+        )
+
+        record = action_service.repository.require_for_user(workflow_id, self.user_id)
+        if (
+            record.action_id != ACTION_ID
+            or record.upload_id != self.upload_id
+            or record.input_data.get('entry_id') != self.entry_id
+        ):
+            raise ReviewError('This action does not belong to this reading entry.')
+        status = get_action_status(workflow_id, self.user_id).name
+        report = (
+            get_action_result(workflow_id, self.user_id)
+            if status == 'COMPLETED'
+            else None
+        )
+        return status, report
+
+
+def normalize_lookup(section, archive, logger):
+    if not any(getattr(section, name, False) for name in COMMANDS):
+        return
+    from nomad.datamodel.context import ServerContext
+
+    try:
+        if not isinstance(archive.m_context, ServerContext):
+            raise ReviewError('Save this entry in NOMAD to run a metadata action.')
+        document = run_command(
+            RawEntryStore(archive.m_context, archive.metadata.mainfile),
+            NomadActionGateway(archive),
+        )
+        replace_lookup_state(section, document['data']['metadata_lookup'])
+        if 'book' in document['data']:
+            from nomad_plugin_cawpile.schema_packages.schema_package import BookDetails
+
+            archive.data.book = BookDetails.m_from_dict(document['data']['book'])
+            archive.data.book.normalize(archive, logger)
+    except Exception as error:
+        section.message = f'Metadata operation failed: {error}'
+        logger.warning('Book metadata action failed.', error=str(error))
+    finally:
+        for name in COMMANDS:
+            setattr(section, name, False)
+
+
+def replace_lookup_state(section, state):
+    # NOMAD's update method appends repeated subsections even for an empty list.
+    for name in ('candidates', 'changes'):
+        definition = section.m_def.all_sub_sections[name]
+        for index in reversed(range(len(getattr(section, name)))):
+            section.m_remove_sub_section(definition, index)
+    section.m_update_from_dict(state, force_none=True)

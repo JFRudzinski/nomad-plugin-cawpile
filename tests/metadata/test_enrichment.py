@@ -1,0 +1,509 @@
+# ruff: noqa: PLR2004 -- Explicit fixture values and action counts are test expectations.
+import asyncio
+import copy
+import sys
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+from nomad.datamodel import EntryArchive
+from nomad.utils import get_logger
+
+from nomad_plugin_cawpile.actions import ACTION_ID, book_metadata_action
+from nomad_plugin_cawpile.actions.lookup import execute_lookup
+from nomad_plugin_cawpile.actions.models import BookLookupRequest
+from nomad_plugin_cawpile.metadata import BookLookupService, OpenLibraryProvider
+from nomad_plugin_cawpile.metadata.eln import (
+    COMMANDS,
+    replace_lookup_state,
+    run_command,
+)
+from nomad_plugin_cawpile.metadata.enrichment import (
+    ReviewError,
+    apply_preview,
+    book_fingerprint,
+    build_preview,
+)
+from nomad_plugin_cawpile.schema_packages.schema_package import BookMetadataLookup
+
+
+@pytest.fixture
+def resolved_report(edition, work, client_factory):
+    client, _, _ = client_factory(
+        [edition, work, {'key': '/authors/OL1A', 'name': 'Right Author'}]
+    )
+    request = BookLookupRequest(
+        user_id='reader',
+        upload_id='project',
+        entry_id='entry',
+        operation='resolve',
+        record_id='/books/OL1M',
+        title='A shared title',
+    )
+    return execute_lookup(request, BookLookupService(OpenLibraryProvider(client)))
+
+
+class MemoryStore:
+    def __init__(self, document):
+        self.document = copy.deepcopy(document)
+        self.saves = 0
+
+    def load(self):
+        return copy.deepcopy(self.document)
+
+    def save(self, expected, updated):
+        assert self.document == expected
+        self.document = copy.deepcopy(updated)
+        self.saves += 1
+
+
+class Gateway:
+    user_id, upload_id, entry_id = 'reader', 'project', 'entry'
+
+    def __init__(self, store, report=None):
+        self.store, self.report = store, report
+        self.started, self.polled = [], []
+
+    def start(self, request):
+        assert self.store.saves >= 1
+        assert not any(
+            self.store.document['data']['metadata_lookup'][name] for name in COMMANDS
+        )
+        self.started.append(request)
+        return 'workflow'
+
+    def poll(self, workflow_id):
+        self.polled.append(workflow_id)
+        return 'COMPLETED', self.report
+
+
+def trigger(store, command):
+    store.document['data']['metadata_lookup'][command] = True
+
+
+def test_preview_preserves_existing_values_and_preselects_only_empty_fields(
+    resolved_report,
+):
+    book = {
+        'title': 'A shared title',
+        'authors': [{'name': 'Unverified Author'}],
+        'publisher': 'Unverified publisher',
+        'original_language': 'French',
+        'main_genre': 'My genre',
+    }
+    before = copy.deepcopy(book)
+    preview = build_preview(book, resolved_report)
+    changes = {c['field']: c for c in preview['changes']}
+    assert not changes['authors']['accept'] and not changes['publisher']['accept']
+    assert changes['isbn']['accept'] and changes['publication_year']['accept']
+    assert changes['first_publication_year']['proposed_value'] == 1954
+    updated, history = apply_preview(
+        book, resolved_report, preview, now=datetime(2026, 12, 8, tzinfo=UTC)
+    )
+    assert book == before
+    assert updated['authors'] == before['authors']
+    assert updated['publisher'] == before['publisher']
+    assert updated['isbn'] == '9780140328721'
+    assert updated['publication_year'] == 1988
+    assert updated['first_publication_year'] == 1954
+    assert updated['edition_language'] == 'eng'
+    assert (
+        updated['original_language'] == 'French' and updated['main_genre'] == 'My genre'
+    )
+    assert all(h['source']['records'] and h['accepted_at'] for h in history)
+
+
+def test_explicit_correction_replaces_whole_author_list_with_provenance(
+    resolved_report,
+):
+    book = {'authors': [{'name': 'Possibly wrong author'}]}
+    preview = build_preview(book, resolved_report)
+    for change in preview['changes']:
+        change['accept'] = change['field'] == 'authors'
+    updated, history = apply_preview(book, resolved_report, preview)
+    assert updated == {'authors': [{'name': 'Right Author'}]}
+    assert history[0]['previous_value'] == book['authors']
+    assert history[0]['source']['records'][0]['pointer'] == '/name'
+    assert history[0]['source']['record_id'] == '/books/OL1M'
+
+
+@pytest.mark.parametrize(
+    'mutation', ['book', 'report', 'proposal', 'personal_field', 'duplicate']
+)
+def test_stale_or_tampered_preview_cannot_apply(mutation, resolved_report):
+    book = {'title': 'A shared title'}
+    preview = build_preview(book, resolved_report)
+    if mutation == 'book':
+        book['publisher'] = 'New edit'
+    elif mutation == 'report':
+        resolved_report['candidates'][0]['metadata']['catalog_page_count'] = 999
+    elif mutation == 'proposal':
+        preview['changes'][0]['proposed_value'] = 'Edited proposal'
+    elif mutation == 'personal_field':
+        preview['changes'][0]['field'] = 'hours_listened'
+    else:
+        preview['changes'].append(copy.deepcopy(preview['changes'][0]))
+    with pytest.raises(ReviewError):
+        apply_preview(book, resolved_report, preview)
+
+
+def test_corrupt_source_snapshot_is_rejected(resolved_report):
+    resolved_report['sources'][0]['data']['title'] = 'Changed response'
+    with pytest.raises(ReviewError, match='snapshot changed'):
+        build_preview({}, resolved_report)
+
+
+def test_incomplete_authors_are_not_proposed(resolved_report):
+    resolved_report['candidates'][0]['warnings'] += ('author_fetch_limit_reached',)
+    assert 'authors' not in {
+        c['field'] for c in build_preview({}, resolved_report)['changes']
+    }
+
+
+def test_derived_book_fields_do_not_invalidate_review():
+    assert book_fingerprint({'title': 'Book'}) == book_fingerprint(
+        {'title': 'Book', 'author_display': 'Derived', 'publication_year_term': '2026'}
+    )
+
+
+def test_action_input_and_registration():
+    entry = book_metadata_action.load()
+    assert entry.task_queue == 'cpu-task-queue'
+    assert len(entry.activities) == 1
+    assert (
+        BookLookupRequest(user_id='reader', title='Only a title').query().author is None
+    )
+    assert ACTION_ID.endswith(':book_metadata_action')
+
+
+@pytest.mark.parametrize(
+    'kwargs',
+    [
+        {'operation': 'search'},
+        {'operation': 'editions', 'record_id': '/books/OL1M'},
+        {'operation': 'resolve', 'record_id': 'https://other.invalid/book'},
+        {'operation': 'search', 'title': 'Book', 'limit': 100},
+        {'operation': 'search', 'title': 'Book', 'personal_notes': 'must not be sent'},
+    ],
+)
+def test_action_request_rejects_bad_inputs(kwargs):
+    with pytest.raises(ValueError):
+        BookLookupRequest(user_id='reader', **kwargs)
+
+
+def test_trigger_is_durable_before_launch_and_reprocessing_does_nothing():
+    store = MemoryStore(
+        {
+            'data': {
+                'book': {'title': 'Only a title'},
+                'metadata_lookup': {'find_candidates': True},
+            }
+        }
+    )
+    gateway = Gateway(store)
+    result = run_command(store, gateway)
+    assert len(gateway.started) == 1
+    assert (
+        gateway.started[0].title == 'Only a title' and gateway.started[0].author is None
+    )
+    assert result['data']['metadata_lookup']['workflow_id'] == 'workflow'
+    run_command(store, gateway)
+    assert len(gateway.started) == 1
+    assert not gateway.polled
+
+
+def test_crash_after_launch_does_not_repeat_the_action():
+    store = MemoryStore(
+        {
+            'data': {
+                'book': {'title': 'Book'},
+                'metadata_lookup': {'find_candidates': True},
+            }
+        }
+    )
+    gateway = Gateway(store)
+    original = gateway.start
+
+    def crash(request):
+        original(request)
+        raise KeyboardInterrupt('worker stopped after dispatch')
+
+    gateway.start = crash
+    with pytest.raises(KeyboardInterrupt):
+        run_command(store, gateway)
+    run_command(store, gateway)
+    assert len(gateway.started) == 1
+    assert not store.document['data']['metadata_lookup']['find_candidates']
+
+
+def test_initial_save_failure_prevents_action_launch():
+    store = MemoryStore(
+        {
+            'data': {
+                'book': {'title': 'Book'},
+                'metadata_lookup': {'find_candidates': True},
+            }
+        }
+    )
+    gateway = Gateway(store)
+
+    def fail(*args):
+        raise ReviewError('concurrent edit')
+
+    store.save = fail
+    with pytest.raises(ReviewError):
+        run_command(store, gateway)
+    assert gateway.started == []
+
+
+def test_load_preview_and_apply_round_trip_survives_schema_serialization(
+    resolved_report,
+):
+    query = BookLookupRequest(
+        user_id='reader',
+        upload_id='project',
+        entry_id='entry',
+        operation='resolve',
+        record_id='/books/OL1M',
+        title='A shared title',
+    )
+    document = {
+        'data': {
+            'book': {'title': 'A shared title', 'publisher': 'Existing'},
+            'reading': {'hours_listened': 3},
+            'rating': {'characters': 8},
+            'metadata_lookup': {
+                'workflow_id': 'workflow',
+                'request_fingerprint': query.fingerprint,
+                'lookup_query_fingerprint': query.query().fingerprint,
+                'load_results': True,
+            },
+        }
+    }
+    original = copy.deepcopy(document)
+    store = MemoryStore(document)
+    gateway = Gateway(store, resolved_report)
+    loaded = run_command(store, gateway)
+    section = BookMetadataLookup.m_from_dict(loaded['data']['metadata_lookup'])
+    serialized = section.m_to_dict()
+    # This is the native form's next save: JSON snapshots retain nulls and checkbox
+    # rows round-trip through real NOMAD quantities, not a bespoke frontend model.
+    store.document['data']['metadata_lookup'] = serialized
+    trigger(store, 'apply_changes')
+    applied = run_command(store, gateway)
+    assert applied['data']['book']['publisher'] == 'Existing'
+    assert applied['data']['book']['isbn'] == '9780140328721'
+    assert applied['data']['reading'] == original['data']['reading']
+    assert applied['data']['rating'] == original['data']['rating']
+    assert applied['data']['metadata_lookup']['history']
+    assert applied['data']['metadata_lookup']['accepted_sources']
+    assert not gateway.started
+    before = store.load()
+    run_command(store, gateway)
+    assert store.load() == before
+
+
+def test_query_change_rejects_loading_old_result(resolved_report):
+    store = MemoryStore(
+        {
+            'data': {
+                'book': {'title': 'Changed title'},
+                'metadata_lookup': {
+                    'load_results': True,
+                    'workflow_id': 'workflow',
+                    'request_fingerprint': resolved_report['request_fingerprint'],
+                    'lookup_query_fingerprint': 'old query',
+                },
+            }
+        }
+    )
+    gateway = Gateway(store, resolved_report)
+    result = run_command(store, gateway)
+    assert 'Search inputs changed' in result['data']['metadata_lookup']['message']
+    assert result['data']['book'] == {'title': 'Changed title'}
+
+
+def test_ordinary_normalization_has_no_action_or_catalogue_calls(monkeypatch):
+    from nomad_plugin_cawpile.metadata import eln
+
+    def forbidden(*args):
+        raise AssertionError('No command requested')
+
+    monkeypatch.setattr(eln, 'NomadActionGateway', forbidden)
+    section = BookMetadataLookup()
+    section.normalize(EntryArchive(), get_logger(__name__))
+    assert not any(getattr(section, name) for name in COMMANDS)
+
+
+def test_repeated_preview_rows_are_replaced_on_update():
+    section = BookMetadataLookup.m_from_dict(
+        {'changes': [{'field': 'title', 'accept': True}]}
+    )
+    section.result = {'old': 'result'}
+    replace_lookup_state(section, {'changes': [], 'result': None})
+    assert len(section.changes) == 0
+    assert section.result is None
+
+
+def test_gateway_rejects_other_entry_action_before_fetching_result(monkeypatch):
+    from nomad_plugin_cawpile.metadata.eln import NomadActionGateway
+
+    record = SimpleNamespace(
+        action_id=ACTION_ID,
+        upload_id='project',
+        input_data={'entry_id': 'another entry'},
+    )
+    repository = SimpleNamespace(require_for_user=lambda workflow_id, user_id: record)
+
+    def forbidden(*args):
+        raise AssertionError('Reject the foreign action before retrieving its result.')
+
+    monkeypatch.setitem(
+        sys.modules,
+        'nomad.actions.manager',
+        SimpleNamespace(
+            action_service=SimpleNamespace(repository=repository),
+            get_action_status=forbidden,
+            get_action_result=forbidden,
+        ),
+    )
+    archive = SimpleNamespace(
+        m_context=SimpleNamespace(upload=SimpleNamespace(main_author='reader')),
+        metadata=SimpleNamespace(upload_id='project', entry_id='entry'),
+    )
+    with pytest.raises(ReviewError, match='does not belong'):
+        NomadActionGateway(archive).poll('workflow')
+
+
+def test_registered_workflow_passes_temporal_sandbox_validation():
+    from temporalio import workflow
+    from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
+
+    from nomad_plugin_cawpile.actions.lookup import BookLookupWorkflow
+
+    async def prepare():
+        SandboxedWorkflowRunner().prepare_workflow(
+            workflow._Definition.must_from_class(BookLookupWorkflow)
+        )
+
+    asyncio.run(prepare())
+
+
+def test_second_lookup_is_not_started_while_first_is_running():
+    store = MemoryStore(
+        {
+            'data': {
+                'book': {'title': 'Book'},
+                'metadata_lookup': {
+                    'workflow_id': 'workflow',
+                    'workflow_status': 'PENDING',
+                    'find_candidates': True,
+                },
+            }
+        }
+    )
+    gateway = Gateway(store)
+    gateway.poll = lambda workflow_id: ('RUNNING', None)
+    result = run_command(store, gateway)
+    assert not gateway.started
+    assert 'still running' in result['data']['metadata_lookup']['message']
+
+
+def test_edition_pagination_reuses_the_selected_work(resolved_report):
+    query = BookLookupRequest(user_id='reader', title='A shared title').query()
+    store = MemoryStore(
+        {
+            'data': {
+                'book': {'title': query.title},
+                'metadata_lookup': {
+                    'result': resolved_report,
+                    'lookup_query_fingerprint': query.fingerprint,
+                    'selected_candidate': 1,
+                    'edition_work_id': '/works/OL1W',
+                    'edition_page': 2,
+                    'show_editions': True,
+                },
+            }
+        }
+    )
+    gateway = Gateway(store)
+    result = run_command(store, gateway)
+    assert gateway.started[0].operation == 'editions'
+    assert gateway.started[0].record_id == '/works/OL1W'
+    assert gateway.started[0].offset == 10
+    assert not result['data']['metadata_lookup']['candidates']
+
+
+def test_saved_sources_survive_a_subsequent_search(resolved_report):
+    request = BookLookupRequest(
+        user_id='reader',
+        operation='resolve',
+        record_id='/books/OL1M',
+        title='A shared title',
+    )
+    preview = build_preview({'title': request.title}, resolved_report)
+    state = {
+        'result': resolved_report,
+        'preview': preview,
+        'lookup_query_fingerprint': request.query().fingerprint,
+        'changes': [
+            {
+                k: c[k]
+                for k in (
+                    'field',
+                    'label',
+                    'current_display',
+                    'proposed_display',
+                    'accept',
+                )
+            }
+            for c in preview['changes']
+        ],
+        'apply_changes': True,
+    }
+    store = MemoryStore(
+        {'data': {'book': {'title': request.title}, 'metadata_lookup': state}}
+    )
+    gateway = Gateway(store)
+    run_command(store, gateway)
+    snapshots = copy.deepcopy(
+        store.document['data']['metadata_lookup']['accepted_sources']
+    )
+    trigger(store, 'find_candidates')
+    result = run_command(store, gateway)
+    assert result['data']['metadata_lookup']['result'] is None
+    assert result['data']['metadata_lookup']['accepted_sources'] == snapshots
+
+
+def test_failed_apply_does_not_partially_update_the_book(resolved_report):
+    book = {'title': 'A shared title'}
+    preview = build_preview(book, resolved_report)
+    rows = [
+        {
+            k: c[k]
+            for k in ('field', 'label', 'current_display', 'proposed_display', 'accept')
+        }
+        for c in preview['changes']
+    ]
+    store = MemoryStore(
+        {
+            'data': {
+                'book': book,
+                'metadata_lookup': {
+                    'apply_changes': True,
+                    'preview': preview,
+                    'changes': rows,
+                    'result': resolved_report,
+                    'history': 7,
+                    'lookup_query_fingerprint': BookLookupRequest(
+                        user_id='reader', title=book['title']
+                    )
+                    .query()
+                    .fingerprint,
+                },
+            }
+        }
+    )
+    result = run_command(store, Gateway(store))
+    assert result['data']['book'] == book
+    assert 'failed' in result['data']['metadata_lookup']['message']
