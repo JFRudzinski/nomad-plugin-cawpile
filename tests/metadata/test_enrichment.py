@@ -297,6 +297,9 @@ def test_load_preview_and_apply_round_trip_survives_schema_serialization(
     assert applied['data']['rating'] == original['data']['rating']
     assert applied['data']['metadata_lookup']['history']
     assert applied['data']['metadata_lookup']['accepted_sources']
+    reparsed = BookMetadataLookup.m_from_dict(applied['data']['metadata_lookup'])
+    assert reparsed.history
+    assert reparsed.m_to_dict()['accepted_sources']
     assert not gateway.started
     before = store.load()
     run_command(store, gateway)

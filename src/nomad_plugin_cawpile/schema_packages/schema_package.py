@@ -541,7 +541,7 @@ class BookMetadataLookup(ArchiveSection):
     lookup_query_fingerprint = Quantity(type=str)
     result = Quantity(type=JSON)
     preview = Quantity(type=JSON)
-    history = Quantity(type=JSON)
+    history = Quantity(type=JSON, shape=['*'])
     accepted_sources = Quantity(type=JSON)
 
     def normalize(self, archive: 'EntryArchive', logger: 'BoundLogger') -> None:
