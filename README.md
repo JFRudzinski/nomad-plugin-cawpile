@@ -90,8 +90,8 @@ provide the workflow described below.
 
 Create a **CAWPILE Book Reading**, enter its title, and open **Find book metadata**.
 For an older entry, add that optional subsection before using its controls.
-In NOMAD GUI 2.0.1, click **Save** (or press **⌘S**/**Ctrl+S**) after each action
-button to execute it. Wait for saving/processing to finish before the next action.
+Each action button saves pending edits and executes its command. Wait for
+saving/processing to finish before the next action. Other form edits use **Save**.
 
 1. Click **Find book candidates**, then **Load lookup results** once the action finishes.
    A title alone is sufficient. Search overrides and hints are optional.
@@ -110,6 +110,10 @@ Personal reading details, scores, reviews, genres, and identity tracking are
 preserved. Catalogue subjects do not replace personal genre choices. Accepted
 changes retain their previous values and per-field provenance, and accepted
 source snapshots remain available after subsequent lookups.
+
+The distro includes a version-checked GUI 2.0.1 compatibility patch. CAWPILE's
+action buttons use NOMAD's edit endpoint so untouched, unopened subsections survive;
+the release's default action saver can omit them when replacing the raw file.
 
 The form launches `nomad_plugin_cawpile.actions:book_metadata_action`; a future
 dashboard can launch this same action with `BookLookupRequest`. Supported
