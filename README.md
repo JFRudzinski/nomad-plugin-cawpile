@@ -90,6 +90,8 @@ provide the workflow described below.
 
 Create a **CAWPILE Book Reading**, enter its title, and open **Find book metadata**.
 For an older entry, add that optional subsection before using its controls.
+In NOMAD GUI 2.0.1, click **Save** (or press **⌘S**/**Ctrl+S**) after each action
+button to execute it. Wait for saving/processing to finish before the next action.
 
 1. Click **Find book candidates**, then **Load lookup results** once the action finishes.
    A title alone is sufficient. Search overrides and hints are optional.

@@ -150,7 +150,11 @@ def build_preview(book: dict, report: dict) -> dict:
         )
     return {
         'book_fingerprint': book_fingerprint(book),
-        'report_fingerprint': fingerprint(report),
+        # NOMAD's GUI annotates scalar JSON quantities with a root m_def on save.
+        # Keep provider snapshots, including any nested m_def, in the checksum.
+        'report_fingerprint': fingerprint(
+            {key: value for key, value in report.items() if key != 'm_def'}
+        ),
         'changes': changes,
     }
 

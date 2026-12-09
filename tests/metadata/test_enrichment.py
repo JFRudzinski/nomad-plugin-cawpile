@@ -24,6 +24,7 @@ from nomad_plugin_cawpile.metadata.enrichment import (
     book_fingerprint,
     build_preview,
 )
+from nomad_plugin_cawpile.metadata.models import fingerprint
 from nomad_plugin_cawpile.schema_packages.schema_package import BookMetadataLookup
 
 
@@ -286,8 +287,14 @@ def test_load_preview_and_apply_round_trip_survives_schema_serialization(
     loaded = run_command(store, gateway)
     section = BookMetadataLookup.m_from_dict(loaded['data']['metadata_lookup'])
     serialized = section.m_to_dict()
-    # This is the native form's next save: JSON snapshots retain nulls and checkbox
-    # rows round-trip through real NOMAD quantities, not a bespoke frontend model.
+    # The browser also annotates scalar JSON quantities and serializes integral
+    # floats as integers. Exercise the changes observed in a real GUI save.
+    serialized['result']['m_def'] = (
+        f'{BookMetadataLookup.m_def.qualified_name()}.result'
+    )
+    score = serialized['result']['candidates'][0]['ranking_score']
+    assert score == int(score)
+    serialized['result']['candidates'][0]['ranking_score'] = int(score)
     store.document['data']['metadata_lookup'] = serialized
     trigger(store, 'apply_changes')
     applied = run_command(store, gateway)
@@ -304,6 +311,31 @@ def test_load_preview_and_apply_round_trip_survives_schema_serialization(
     before = store.load()
     run_command(store, gateway)
     assert store.load() == before
+
+
+def test_source_numbers_survive_browser_serialization(resolved_report):
+    source = resolved_report['sources'][0]
+    source['data']['weight'] = 1.0
+    source['sha256'] = fingerprint(source['data'])
+    preview = build_preview({}, resolved_report)
+    saved = copy.deepcopy(resolved_report)
+    saved['sources'][0]['data']['weight'] = 1
+    updated, history = apply_preview({}, saved, preview)
+    assert updated['isbn'] == '9780140328721'
+    assert history
+    saved['sources'][0]['data']['weight'] = 2
+    with pytest.raises(ReviewError, match='snapshot changed'):
+        apply_preview({}, saved, preview)
+
+
+def test_nested_provider_definition_remains_protected(resolved_report):
+    source = resolved_report['sources'][0]
+    source['data']['m_def'] = 'provider data'
+    source['sha256'] = fingerprint(source['data'])
+    preview = build_preview({}, resolved_report)
+    source['data']['m_def'] = 'changed provider data'
+    with pytest.raises(ReviewError, match='snapshot changed'):
+        apply_preview({}, resolved_report, preview)
 
 
 def test_query_change_rejects_loading_old_result(resolved_report):

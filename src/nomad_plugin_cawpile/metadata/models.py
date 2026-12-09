@@ -41,8 +41,19 @@ class LookupQuery:
 
 
 def fingerprint(value: Any) -> str:
+    # JSON has one number type. Browser saves turn integral floats (60.0) into
+    # integers (60); neither source identity nor concurrency checks should change.
+    def json_numbers(item):
+        if isinstance(item, float) and item.is_integer():
+            return int(item)
+        if isinstance(item, dict):
+            return {key: json_numbers(value) for key, value in item.items()}
+        if isinstance(item, (list, tuple)):
+            return [json_numbers(value) for value in item]
+        return item
+
     encoded = json.dumps(
-        value,
+        json_numbers(value),
         sort_keys=True,
         ensure_ascii=False,
         separators=(',', ':'),
