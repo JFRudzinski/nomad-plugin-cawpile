@@ -93,29 +93,39 @@ For an older entry, add that optional subsection before using its controls.
 Each action button saves pending edits and executes its command. Wait for
 saving/processing to finish before the next action. Other form edits use **Save**.
 
-1. Click **Find book candidates**. Each lookup waits up to 25 seconds and loads
-   its results automatically. If it takes longer, use **Load lookup results** later;
-   this collects the existing action without another catalogue request.
-   A title alone is sufficient. Search overrides and hints are optional.
-   Search checks up to 50 candidates before ranking and returning the requested
-   shortlist (10 by default, up to 25). Only exact complete-title matches are
-   offered, ignoring case and punctuation. The match can be to the work's title
-   or a matching translated edition title. There is no fuzzy-title fallback.
-   Author and other hints distinguish matching books without excluding them at
-   the provider. Counts refer to accepted title matches; if the search window is
-   incomplete, the form says that further exact matches may exist.
-   Candidate labels start with their one-based selection number and matching title.
-   **Catalogue work title** preserves the canonical work title, which may be in
-   the original language. **English title** is proposed only when an English
-   edition verifies it. The canonical work title is not assumed to be the original.
-2. Set **Selected candidate number** (starting at 1). Use **Show editions of selected work**
-   to explore editions. **Edition page** starts at one.
-   A work match can be reviewed without selecting an edition, but supplies no
-   edition-specific ISBN, publisher, page count, language, or publication year.
-3. Click **Review selected book** to load proposals automatically.
+1. **Title** defaults to the title in Book metadata. Add an optional **Author**
+   hint, then click **Find book candidates**. Only complete-title matches are
+   offered, ignoring case and punctuation, including matching translated titles.
+   Search checks up to 50 catalogue candidates before ranking the shortlist
+   (10 by default, up to 25). It reports when further matches may exist outside
+   that window. Hints rerank matching books without excluding them at the provider.
+2. Open a book candidate, labelled by **author — first publication year**, and
+   click **Choose this book**. Its editions load automatically and the first
+   edition opens. The archive tree lets you move between editions. To review
+   work metadata without identifying an edition, use **Review without choosing
+   an edition** instead.
+3. Editions are labelled by **publisher — year — translator**, where those
+   credits are available. Language, format, page count, ISBN, and other
+   distinguishing fields appear first. Repeated summaries include a catalogue
+   identifier to distinguish them. Click **Choose this edition** to load its
+   proposals and return to the review controls.
 4. Review the current/proposed values and **Apply this change** checkboxes.
    Empty fields are checked initially; replacements of populated fields are not.
    Click **Apply checked changes** to accept the checked changes.
+
+Each lookup waits up to 25 seconds and loads its result automatically.
+**More search options** opens ISBN lookup, language, publisher, year, and medium
+hints, candidates per page, edition pagination, and recovery controls.
+**Load lookup results** collects a slower or interrupted lookup without
+starting another catalogue request. Opening the extra controls preserves older
+saved search hints and makes no catalogue request.
+
+**Catalogue work title** preserves the canonical work title, which may be in the
+original language. **English title** is proposed only when an English edition
+verifies it. The canonical work title is not assumed to be the original.
+Translator labels use explicit named translator credits in Open Library's
+[edition contributors](https://github.com/internetarchive/openlibrary/blob/master/openlibrary/templates/type/edition/view.html);
+missing credits are left unknown.
 
 If book metadata changes after previewing, **Refresh saved preview** rebuilds the
 proposals from the saved source. Changing search inputs requires a new lookup.

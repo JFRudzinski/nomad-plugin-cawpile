@@ -87,6 +87,7 @@ class BookMetadata:
     english_title: str | None = None
     english_title_edition_id: str | None = None
     authors: tuple[str, ...] = ()
+    translators: tuple[str, ...] = ()
     alternate_titles: tuple[str, ...] = ()
     author_ids: tuple[str, ...] = ()
     work_ids: tuple[str, ...] = ()

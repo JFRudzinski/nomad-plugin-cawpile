@@ -156,6 +156,17 @@ def _edition(record):
         record_id,
         BookMetadata(
             title=title,
+            translators=_texts(
+                [
+                    credit.get('name')
+                    for credit in record.get('contributors', [])
+                    if isinstance(credit, dict)
+                    and (_text(credit.get('role')) or '').casefold()
+                    in ('translator', 'translated by', 'translation')
+                ]
+            )
+            if isinstance(record.get('contributors'), list)
+            else (),
             english_title=title if _languages(record) == ('eng',) else None,
             english_title_edition_id=record_id
             if _languages(record) == ('eng',)

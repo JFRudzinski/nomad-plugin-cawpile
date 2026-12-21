@@ -7,6 +7,8 @@ from nomad.datamodel import EntryArchive
 from nomad.utils import get_logger
 
 from nomad_plugin_cawpile.schema_packages.schema_package import (
+    BookDetails,
+    BookMetadataLookup,
     BookReading,
     CAWPILERating,
     ReadingDetails,
@@ -22,6 +24,30 @@ FACETS = (
     'enjoyment',
 )
 LOGGER = get_logger(__name__)
+
+
+def test_lookup_title_defaults_to_book_title_and_preserves_an_override():
+    reading = BookReading(
+        book=BookDetails(title='Human Acts'), metadata_lookup=BookMetadataLookup()
+    )
+    reading.normalize(EntryArchive(), LOGGER)
+    assert reading.metadata_lookup.query_title == 'Human Acts'
+    reading.metadata_lookup.query_title = 'A different title'
+    reading.normalize(EntryArchive(), LOGGER)
+    assert reading.metadata_lookup.query_title == 'A different title'
+
+
+def test_search_form_hides_rare_inputs_and_manual_candidate_numbers():
+    hidden = BookMetadataLookup.m_def.a_display.visible.exclude
+    assert {
+        'query_isbn',
+        'query_language',
+        'query_publisher',
+        'selected_candidate',
+        'workflow_id',
+        'more_options',
+    } <= set(hidden)
+    assert 'query_title' not in hidden and 'query_author' not in hidden
 
 
 def test_reading_archive():

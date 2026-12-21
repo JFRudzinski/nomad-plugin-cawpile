@@ -415,27 +415,171 @@ def _lookup_button(label, description):
 
 
 class BookLookupCandidate(ArchiveSection):
-    m_def = Section(label='Book candidate', label_quantity='label')
+    m_def = Section(label='Book candidate', label_quantity='name')
+    name = Quantity(type=str)
     label = Quantity(type=str, label='Candidate')
     position = Quantity(type=int, label='Candidate number')
+    result_fingerprint = Quantity(type=str)
     title = Quantity(type=str)
     english_title = Quantity(type=str)
     work_title = Quantity(type=str, label='Catalogue work title')
     matching_edition_titles = Quantity(type=str, label='Matching edition titles')
     authors = Quantity(type=str)
+    translators = Quantity(type=str, label='Translators')
     kind = Quantity(type=str, label='Work or edition')
     record_id = Quantity(type=str, label='Catalogue identifier')
     source_url = Quantity(type=str, label='Source URL')
     publication_year = Quantity(type=int, label='Edition publication year')
+    first_publication_year = Quantity(type=int, label='First publication year')
+    publication_date = Quantity(type=str, label='Edition publication date')
     publisher = Quantity(type=str)
+    isbn = Quantity(type=str, label='ISBN')
+    catalog_page_count = Quantity(type=int, label='Catalogue page count')
     language = Quantity(type=str, label='Edition language')
     format = Quantity(type=str)
     warnings = Quantity(type=str)
 
 
+_CANDIDATE_INTERNAL = ['name', 'label', 'position', 'result_fingerprint']
+
+
+class BookWorkCandidate(BookLookupCandidate):
+    m_def = Section(
+        label='Book candidate',
+        label_quantity='name',
+        a_display={
+            'visible': {
+                'exclude': [
+                    *_CANDIDATE_INTERNAL,
+                    'publication_year',
+                    'publication_date',
+                    'publisher',
+                    'translators',
+                    'isbn',
+                    'catalog_page_count',
+                    'language',
+                    'format',
+                ]
+            },
+            'order': [
+                'title',
+                'authors',
+                'first_publication_year',
+                'choose_book',
+                'review_work',
+                'english_title',
+                'work_title',
+                'matching_edition_titles',
+                'warnings',
+                'kind',
+                'source_url',
+                'record_id',
+            ],
+        },
+    )
+    choose_book = _lookup_button(
+        'Choose this book', 'Load the editions of this book and open the first edition.'
+    )
+    review_work = _lookup_button(
+        'Review without choosing an edition',
+        'Review work metadata only, without an edition-specific ISBN or publisher.',
+    )
+
+
+class BookEditionCandidate(BookLookupCandidate):
+    m_def = Section(
+        label='Edition candidate',
+        label_quantity='name',
+        a_display={
+            'visible': {'exclude': _CANDIDATE_INTERNAL},
+            'order': [
+                'title',
+                'publisher',
+                'publication_year',
+                'translators',
+                'language',
+                'format',
+                'catalog_page_count',
+                'isbn',
+                'authors',
+                'choose_edition',
+                'publication_date',
+                'english_title',
+                'work_title',
+                'first_publication_year',
+                'warnings',
+                'kind',
+                'source_url',
+                'record_id',
+            ],
+        },
+    )
+    choose_edition = _lookup_button(
+        'Choose this edition',
+        'Load the metadata for this edition and open the changes for review.',
+    )
+
+
+class BookLookupOptions(ArchiveSection):
+    m_def = Section(
+        label='More search options',
+        description='Optional precise search hints, pagination, and recovery controls.',
+    )
+    query_isbn = Quantity(
+        type=str,
+        label='ISBN instead of title search',
+        a_eln={'component': 'StringEditQuantity'},
+    )
+    query_language = Quantity(
+        type=str,
+        label='Edition-language hint',
+        a_eln={'component': 'StringEditQuantity'},
+    )
+    query_publisher = Quantity(
+        type=str, label='Publisher hint', a_eln={'component': 'StringEditQuantity'}
+    )
+    query_publication_year = Quantity(
+        type=int,
+        label='Edition-year hint',
+        a_eln={'component': 'NumberEditQuantity', 'minValue': 1},
+    )
+    query_medium = Quantity(
+        type=str, label='Medium hint', a_eln={'component': 'StringEditQuantity'}
+    )
+    result_limit = Quantity(
+        type=int,
+        default=10,
+        label='Candidates per page',
+        a_eln={'component': 'NumberEditQuantity', 'minValue': 1, 'maxValue': 25},
+    )
+    edition_page = Quantity(
+        type=int,
+        default=1,
+        label='Edition page',
+        a_eln={'component': 'NumberEditQuantity', 'minValue': 1},
+    )
+    show_editions = _lookup_button(
+        'Load edition page', 'Load this page of the chosen book’s editions.'
+    )
+    load_results = _lookup_button(
+        'Load lookup results',
+        'Collect a slow or interrupted action without another catalogue request.',
+    )
+    refresh_preview = _lookup_button(
+        'Refresh saved preview',
+        'Rebuild proposals from the saved source after editing book metadata.',
+    )
+    find_candidates = _lookup_button(
+        'Find book candidates',
+        'Search with these optional hints and return to the book candidates.',
+    )
+
+
 class BookMetadataChange(ArchiveSection):
     m_def = Section(
-        label='Proposed field change', a_display={'visible': {'exclude': ['field']}}
+        label='Proposed field change',
+        label_quantity='label',
+        a_display={'visible': {'exclude': ['field']}},
     )
     field = Quantity(type=str)
     label = Quantity(type=str, label='Book field')
@@ -453,6 +597,23 @@ class BookMetadataLookup(ArchiveSection):
         a_display={
             'visible': {
                 'exclude': [
+                    'more_options',
+                    'selection',
+                    'choose_candidate',
+                    'query_isbn',
+                    'query_language',
+                    'query_publisher',
+                    'query_publication_year',
+                    'query_medium',
+                    'result_limit',
+                    'workflow_status',
+                    'workflow_id',
+                    'load_results',
+                    'selected_candidate',
+                    'edition_page',
+                    'show_editions',
+                    'review_candidate',
+                    'refresh_preview',
                     'command_receipt',
                     'request',
                     'request_fingerprint',
@@ -468,14 +629,18 @@ class BookMetadataLookup(ArchiveSection):
     )
     query_title = Quantity(
         type=str,
-        label='Search title (optional override)',
-        description='Leave empty to use the title in Book metadata. A title alone is sufficient.',
+        label='Title',
+        description='Defaults to the title in Book metadata. A title alone is sufficient.',
         a_eln={'component': 'StringEditQuantity'},
     )
     query_author = Quantity(
         type=str,
-        label='Optional author hint',
+        label='Author (optional)',
         a_eln={'component': 'StringEditQuantity'},
+    )
+    open_options = _lookup_button(
+        'More search options',
+        'Open optional ISBN, language, publisher, year, and medium hints, plus pagination and lookup recovery.',
     )
     query_isbn = Quantity(
         type=str,
@@ -519,6 +684,13 @@ class BookMetadataLookup(ArchiveSection):
         'Recover a slow or interrupted lookup; results normally load automatically within 25 seconds. Does not query Open Library.',
     )
     candidates = SubSection(section_def=BookLookupCandidate, repeats=True)
+    more_options = SubSection(
+        section_def=BookLookupOptions, label='More search options'
+    )
+    selection = Quantity(type=JSON)
+    choose_candidate = _lookup_button(
+        'Choose candidate', 'Select a candidate using its catalogue identifier.'
+    )
     selected_candidate = Quantity(
         type=int,
         default=1,
@@ -577,7 +749,7 @@ class BookReading(EntryData):
             'reading': {},
             'rating': {},
             'tracking': {},
-            'metadata_lookup': {},
+            'metadata_lookup': {'more_options': {}},
         },
     )
 
@@ -586,6 +758,13 @@ class BookReading(EntryData):
     rating = SubSection(section_def=CAWPILERating)
     tracking = SubSection(section_def=ReadingTracking)
     metadata_lookup = SubSection(section_def=BookMetadataLookup)
+
+    def normalize(self, archive: 'EntryArchive', logger: 'BoundLogger') -> None:
+        super().normalize(archive, logger)
+        lookup = self.metadata_lookup
+        if lookup is not None:
+            if not lookup.query_title and self.book is not None:
+                lookup.query_title = self.book.title
 
 
 m_package.__init_metainfo__()

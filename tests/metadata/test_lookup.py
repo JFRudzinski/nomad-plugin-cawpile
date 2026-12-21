@@ -260,6 +260,23 @@ def test_resolve_keeps_work_year_separate_and_follows_bounded_author_links(
     assert result.sources[0].data['title'] == 'A shared title'
 
 
+def test_edition_translators_are_separate_from_authors_and_require_an_explicit_role(
+    edition, client_factory
+):
+    edition['contributors'] = [
+        {'name': 'Deborah Smith', 'role': 'Translator'},
+        {'name': 'Deborah Smith', 'role': 'translator'},
+        {'name': 'An illustrator', 'role': 'Illustrator'},
+        {'name': 'Unknown role'},
+        None,
+        'Translated by an ambiguous credit',
+    ]
+    client, _, _ = client_factory([{'entries': [edition], 'size': 1}])
+    candidate = OpenLibraryProvider(client).editions('/works/OL1W').candidates[0]
+    assert candidate.metadata.translators == ('Deborah Smith',)
+    assert candidate.metadata.authors == ()
+
+
 @pytest.mark.parametrize('mismatch', ['work', 'language', 'identifier', 'missing'])
 def test_english_title_requires_a_verified_english_edition_of_the_selected_work(
     mismatch,

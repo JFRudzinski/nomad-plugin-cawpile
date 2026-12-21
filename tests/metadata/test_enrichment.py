@@ -82,9 +82,10 @@ def test_translated_candidate_label_keeps_the_matching_edition_visible():
     )[0]
     assert row['title'] == 'Human Acts'
     assert row['matching_edition_titles'] == 'Human Acts'
-    assert row['label'] == '1. Human Acts / 소년이 온다 — Han Kang'
+    assert row['name'] == 'Han Kang — Year not listed'
+    assert row['label'] == row['name']
     section = BookLookupCandidate.m_from_dict(row)
-    assert section.m_def.label_quantity == 'label'
+    assert section.m_def.label_quantity == 'name'
     assert section.matching_edition_titles == 'Human Acts'
 
 
@@ -110,6 +111,126 @@ class Gateway:
 
 def trigger(store, command):
     store.document['data']['metadata_lookup'][command] = True
+
+
+@pytest.mark.parametrize(
+    ('scope', 'operation'),
+    [('work', 'editions'), ('work', 'resolve'), ('edition', 'resolve')],
+)
+def test_candidate_button_uses_identity_and_preserves_search_hints(
+    scope, operation, resolved_report
+):
+    report = copy.deepcopy(resolved_report)
+    candidate = report['candidates'][0]
+    record_id = '/works/OL1W' if scope == 'work' else '/books/OL1M'
+    candidate.update(scope=scope, record_id=record_id)
+    query = BookLookupRequest(
+        user_id='reader', title='A shared title', publisher='Ranking hint'
+    )
+    state = {
+        'choose_candidate': True,
+        'query_publisher': 'Ranking hint',
+        'result': report,
+        'lookup_query_fingerprint': query.query().fingerprint,
+        'selection': {
+            'record_id': record_id,
+            'scope': scope,
+            'operation': operation,
+            'result_fingerprint': fingerprint(report),
+        },
+    }
+    store = MemoryStore(
+        {'data': {'book': {'title': query.title}, 'metadata_lookup': state}}
+    )
+    gateway = Gateway(store)
+    result = run_command(store, gateway)
+    assert len(gateway.started) == 1, result['data']['metadata_lookup']['message']
+    assert gateway.started[0].record_id == record_id
+    assert gateway.started[0].operation == operation
+    assert gateway.started[0].publisher == 'Ranking hint'
+    assert gateway.started[0].offset == 0
+    assert (
+        result['data']['book']
+        == store.document['data']['book']
+        == {'title': query.title}
+    )
+
+
+@pytest.mark.parametrize(
+    'mutation', ['stale', 'missing', 'wrong_scope', 'invalid_operation']
+)
+def test_candidate_button_rejects_stale_or_invalid_identity_without_dispatch(
+    mutation, resolved_report
+):
+    report = copy.deepcopy(resolved_report)
+    selection = {
+        'record_id': '/books/OL1M',
+        'scope': 'edition',
+        'operation': 'resolve',
+        'result_fingerprint': fingerprint(report),
+    }
+    if mutation == 'stale':
+        selection['result_fingerprint'] = 'old results'
+    elif mutation == 'missing':
+        selection['record_id'] = '/books/OL999M'
+    elif mutation == 'wrong_scope':
+        selection['scope'] = 'work'
+    else:
+        selection['operation'] = 'editions'
+    query = BookLookupRequest(user_id='reader', title='A shared title')
+    store = MemoryStore(
+        {
+            'data': {
+                'book': {'title': query.title},
+                'metadata_lookup': {
+                    'choose_candidate': True,
+                    'selection': selection,
+                    'result': report,
+                    'lookup_query_fingerprint': query.query().fingerprint,
+                },
+            }
+        }
+    )
+    gateway = Gateway(store)
+    result = run_command(store, gateway)
+    assert not gateway.started
+    assert 'failed' in result['data']['metadata_lookup']['message']
+    assert not result['data']['metadata_lookup']['choose_candidate']
+
+
+def test_opening_options_migrates_legacy_hints_without_a_catalogue_request():
+    store = MemoryStore(
+        {
+            'data': {
+                'book': {'title': 'A book'},
+                'metadata_lookup': {
+                    'open_options': True,
+                    'query_publisher': 'Preserved hint',
+                    'result_limit': 5,
+                },
+            }
+        }
+    )
+    gateway = Gateway(store)
+    result = run_command(store, gateway)
+    assert result['data']['metadata_lookup']['more_options'] == {
+        'query_publisher': 'Preserved hint',
+        'result_limit': 5,
+    }
+    assert not gateway.started and not gateway.polled
+
+
+def test_edition_names_use_publisher_year_and_explicit_translator(resolved_report):
+    candidate = copy.deepcopy(resolved_report['candidates'][0])
+    candidate['metadata']['translators'] = ['A Translator']
+    duplicate = copy.deepcopy(candidate)
+    duplicate['record_id'] = '/books/OL2M'
+    rows = candidate_rows({'candidates': [candidate, duplicate]})
+    assert rows[0]['name'].startswith('Example Press — 1988 — A Translator')
+    assert rows[0]['name'] != rows[1]['name']
+    section = BookMetadataLookup.m_from_dict({'candidates': rows})
+    assert section.candidates[0].m_def.name == 'BookEditionCandidate'
+    assert section.candidates[0].translators == 'A Translator'
 
 
 @pytest.mark.parametrize('timeout', [False, True])

@@ -1,9 +1,55 @@
 const schema = 'nomad_plugin_cawpile.schema_packages.schema_package.BookReading'
-const commands = ['find_candidates', 'show_editions', 'review_candidate', 'load_results', 'refresh_preview', 'apply_changes']
+const commands = ['open_options', 'find_candidates', 'show_editions', 'review_candidate', 'load_results', 'refresh_preview', 'apply_changes']
 const pending = new WeakSet()
 
-export function candidateLabel(candidate, index) {
-  return candidate?.label || `${index + 1}. ${candidate?.title || 'Book candidate'}`
+const lookupPath = 'data/metadata_lookup'
+const optionCommands = ['find_candidates', 'show_editions', 'load_results', 'refresh_preview']
+
+export function searchTitleDefault(value, archive, path) {
+  if (path === `${lookupPath}/query_title` && (value === undefined || value === null || value === '')) {
+    return archive.getValue('data/book/title') || ''
+  }
+  return value
+}
+
+function requestedCommands(state) {
+  const requests = commands.filter(command => state?.[command] === true).map(command => ({command, navigate: command === 'open_options'}))
+  for (const command of optionCommands) {
+    if (state?.more_options?.[command] === true) requests.push({command, navigate: true})
+  }
+  for (const candidate of state?.candidates || []) {
+    for (const [button, operation] of [['choose_book', 'editions'], ['choose_edition', 'resolve'], ['review_work', 'resolve']]) {
+      if (candidate?.[button] !== true) continue
+      if (!candidate.record_id || !candidate.result_fingerprint ||
+          (button === 'choose_edition' ? candidate.kind !== 'edition' : candidate.kind !== 'work')) {
+        throw new Error('Reopen a current candidate before choosing it.')
+      }
+      requests.push({command: 'choose_candidate', selection: {
+        record_id: candidate.record_id, scope: candidate.kind,
+        result_fingerprint: candidate.result_fingerprint, operation,
+      }, navigate: true})
+    }
+  }
+  return requests
+}
+
+async function destination(api, entryId, request) {
+  const parent = lookupPath
+  if (request.command === 'open_options') return `${parent}/more_options`
+  try {
+    const response = await api.post(`entries/${entryId}/archive/query`, {required: {data: {metadata_lookup: {
+      workflow_status: '*', request: '*', candidates: '*',
+    }}}})
+    const state = response?.data?.archive?.data?.metadata_lookup
+    if (state?.workflow_status === 'COMPLETED' && state.request?.operation === 'editions' && state.candidates?.length &&
+        (!request.selection || state.request.record_id === request.selection.record_id)) {
+      return `${parent}/candidates/0`
+    }
+  } catch {
+    // The edit has succeeded. The normal archive refetch can show its status
+    // and recovery controls even if this extra navigation read was interrupted.
+  }
+  return parent
 }
 
 // GUI 2.0.1's ActionEditQuantity raw PUT can omit unloaded subsections.
@@ -11,24 +57,32 @@ export function candidateLabel(candidate, index) {
 export async function saveMetadataAction(api, archive, serialize) {
   const data = archive.getValue('data')
   if (serialize({m_def: data?.m_def})?.m_def !== schema) return false
-  const selected = commands.filter(command => data.metadata_lookup?.[command] === true)
+  const selected = requestedCommands(data.metadata_lookup)
   if (!selected.length) return false
   if (selected.length !== 1) throw new Error('Use one metadata action at a time.')
   if (pending.has(archive)) throw new Error('Wait for the current metadata action to finish.')
+  const request = selected[0]
   const submitted = [...archive.changeStack]
   const changes = submitted.map(({path, action, new_value}) => ({
     path,
     action,
     new_value: serialize(Array.isArray(new_value) ? new_value.filter(value => value !== undefined) : new_value),
   }))
-  changes.push({path: `data/metadata_lookup/${selected[0]}`, action: 'upsert', new_value: true})
+  if (request.command === 'find_candidates' && !data.metadata_lookup?.query_title && data.book?.title &&
+      !changes.some(change => change.path === `${lookupPath}/query_title`)) {
+    changes.push({path: `${lookupPath}/query_title`, action: 'upsert', new_value: data.book.title})
+  }
+  if (request.selection) changes.push({path: `${lookupPath}/selection`, action: 'upsert', new_value: request.selection})
+  changes.push({path: `${lookupPath}/${request.command}`, action: 'upsert', new_value: true})
   pending.add(archive)
   try {
     await api.post(`entries/${encodeURIComponent(archive.entry.entry_id)}/edit`, {changes})
+    const navigation = request.navigate ? await destination(api, encodeURIComponent(archive.entry.entry_id), request) : undefined
     // Waiting for the action can take 25 seconds. Keep edits made in that time
     // available for Save, rather than clearing them when this request finishes.
     if (archive.changeStack.length === submitted.length && submitted.every((change, index) => archive.changeStack[index] === change)) {
       archive.clearChangeStack()
+      return navigation ? {navigation} : true
     }
   } finally {
     pending.delete(archive)

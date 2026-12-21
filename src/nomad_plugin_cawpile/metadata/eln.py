@@ -3,6 +3,7 @@
 import copy
 import time
 import uuid
+from collections import Counter
 
 from nomad_plugin_cawpile.actions import ACTION_ID
 from nomad_plugin_cawpile.actions.models import BookLookupRequest
@@ -14,6 +15,8 @@ from nomad_plugin_cawpile.metadata.enrichment import (
 from nomad_plugin_cawpile.metadata.models import LookupQuery, fingerprint
 
 COMMANDS = (
+    'open_options',
+    'choose_candidate',
     'find_candidates',
     'show_editions',
     'review_candidate',
@@ -33,26 +36,57 @@ QUERY_FIELDS = (
 AUTO_LOAD_SECONDS = 25
 
 
+def _legacy_options(state):
+    return {
+        key: value
+        for key, value in state.items()
+        if (key.startswith('query_') and key not in ('query_title', 'query_author'))
+        or key in ('result_limit', 'edition_page')
+    }
+
+
 def entry_query(document):
     data = document.get('data', {})
     state = data.get('metadata_lookup', {})
-    values = {name: state.get(f'query_{name}') for name in QUERY_FIELDS}
+    options = state.get('more_options', state)
+    values = {
+        name: (state if name in ('title', 'author') else options).get(f'query_{name}')
+        for name in QUERY_FIELDS
+    }
     values['title'] = values['title'] or data.get('book', {}).get('title')
     return LookupQuery(**values)
 
 
 def candidate_rows(report):
     rows = []
+    result_fingerprint = fingerprint({k: v for k, v in report.items() if k != 'm_def'})
     for index, candidate in enumerate(report.get('candidates', []), 1):
         metadata = candidate['metadata']
         titles = list(
             dict.fromkeys([*metadata.get('alternate_titles', []), metadata['title']])
         )
-        authors = '; '.join(metadata.get('authors', [])) or '(not resolved)'
+        authors = '; '.join(metadata.get('authors', [])) or 'Author not listed'
+        publisher = '; '.join(metadata.get('publishers', []))
+        translators = '; '.join(metadata.get('translators', []))
+        if candidate['scope'] == 'work':
+            year = metadata.get('first_publication_year')
+            name = f'{authors} — {year or "Year not listed"}'
+            subtype = 'BookWorkCandidate'
+        else:
+            year = metadata.get('edition_publication_year')
+            name = (
+                f'{publisher or "Publisher not listed"} — {year or "Year not listed"}'
+            )
+            if translators:
+                name += f' — {translators}'
+            subtype = 'BookEditionCandidate'
         rows.append(
             {
+                'm_def': f'nomad_plugin_cawpile.schema_packages.schema_package.{subtype}',
+                'name': name,
                 'position': index,
-                'label': f'{index}. {" / ".join(titles)} — {authors}',
+                'label': name,
+                'result_fingerprint': result_fingerprint,
                 'title': titles[0],
                 'work_title': metadata.get('work_title'),
                 'english_title': metadata.get('english_title'),
@@ -60,16 +94,36 @@ def candidate_rows(report):
                     metadata.get('alternate_titles', [])
                 ),
                 'authors': authors,
+                'translators': translators,
                 'kind': candidate['scope'],
                 'record_id': candidate['record_id'],
                 'source_url': candidate['url'],
                 'publication_year': metadata.get('edition_publication_year'),
-                'publisher': '; '.join(metadata.get('publishers', [])),
+                'first_publication_year': metadata.get('first_publication_year'),
+                'publication_date': metadata.get('edition_publication_date'),
+                'publisher': publisher,
+                'isbn': '; '.join(metadata.get('isbns', [])),
+                'catalog_page_count': metadata.get('catalog_page_count'),
                 'language': ', '.join(metadata.get('edition_languages', [])),
                 'format': metadata.get('physical_format'),
                 'warnings': ', '.join(candidate.get('warnings', [])),
             }
         )
+    counts = Counter(row['name'] for row in rows)
+    for row in rows:
+        if counts[row['name']] > 1:
+            detail = ', '.join(
+                filter(
+                    None,
+                    (
+                        row['language'],
+                        row['format'],
+                        row['record_id'].rsplit('/', 1)[-1],
+                    ),
+                )
+            )
+            row['name'] += f' ({detail})'
+            row['label'] = row['name']
     return rows
 
 
@@ -160,7 +214,8 @@ def _start(document, command, gateway):
                 raise ReviewError(
                     'Select a work to list its editions, or review the selected edition.'
                 )
-    page = state.get('edition_page') or 1
+    options = state.get('more_options', state)
+    page = options.get('edition_page') or 1
     if type(page) is not int or page < 1:
         raise ReviewError('Edition page must be a positive whole number.')
     request = BookLookupRequest(
@@ -171,8 +226,8 @@ def _start(document, command, gateway):
         record_id=record_id,
         title_edition_id=title_edition_id,
         **{name: getattr(query, name) for name in QUERY_FIELDS},
-        limit=state.get('result_limit') or 10,
-        offset=(page - 1) * (state.get('result_limit') or 10)
+        limit=options.get('result_limit') or 10,
+        offset=(page - 1) * (options.get('result_limit') or 10)
         if operation == 'editions'
         else 0,
     )
@@ -237,7 +292,7 @@ def _load(document, gateway):
                 ' More catalogue records exist; additional exact title matches may be outside the search window.'
             )
         state['message'] += (
-            ' Choose a candidate number, then show its editions or review it.'
+            ' Open a candidate and choose that book or edition.'
             if count
             else ' Check the full title or use an ISBN.'
         )
@@ -245,7 +300,46 @@ def _load(document, gateway):
 
 def _perform(document, command, gateway):
     state = document['data']['metadata_lookup']
-    if command in ('find_candidates', 'show_editions', 'review_candidate'):
+    if command == 'open_options':
+        state.setdefault('more_options', _legacy_options(state))
+        state['message'] = 'Additional search options are ready.'
+    elif command == 'choose_candidate':
+        _current_results(document)
+        selection = state.get('selection') or {}
+        result = state.get('result') or {}
+        if selection.get('result_fingerprint') != fingerprint(
+            {k: v for k, v in result.items() if k != 'm_def'}
+        ):
+            raise ReviewError(
+                'These candidates changed. Reopen the current candidate before choosing it.'
+            )
+        matches = [
+            (index, candidate)
+            for index, candidate in enumerate(result.get('candidates', []), 1)
+            if candidate['record_id'] == selection.get('record_id')
+            and candidate['scope'] == selection.get('scope')
+        ]
+        if len(matches) != 1:
+            raise ReviewError(
+                'This candidate is no longer available. Find candidates again.'
+            )
+        position, candidate = matches[0]
+        state['selected_candidate'] = position
+        operation = selection.get('operation')
+        if operation not in ('editions', 'resolve') or (
+            operation == 'editions' and candidate['scope'] != 'work'
+        ):
+            raise ReviewError(
+                'Choose a book to see its editions, or choose an edition to review it.'
+            )
+        if operation == 'editions':
+            state.setdefault('more_options', _legacy_options(state))['edition_page'] = 1
+        _start(
+            document,
+            'show_editions' if operation == 'editions' else 'review_candidate',
+            gateway,
+        )
+    elif command in ('find_candidates', 'show_editions', 'review_candidate'):
         _start(document, command, gateway)
     elif command == 'load_results':
         _load(document, gateway)
@@ -306,7 +400,12 @@ def run_command(
     except Exception as error:
         state['message'] = f'Metadata operation failed: {error}'
     store.save(claimed, document)
-    if commands[0] in ('find_candidates', 'show_editions', 'review_candidate') and (
+    if commands[0] in (
+        'choose_candidate',
+        'find_candidates',
+        'show_editions',
+        'review_candidate',
+    ) and (
         document['data']['metadata_lookup'].get('workflow_status') == 'PENDING'
         and wait_seconds > 0
         and performed
