@@ -18,6 +18,7 @@ from nomad_plugin_cawpile.metadata.models import (
     LookupResult,
     MetadataCandidate,
     fingerprint,
+    normalized_title,
 )
 from nomad_plugin_cawpile.metadata.openlibrary import MAX_AUTHORS
 from nomad_plugin_cawpile.metadata.service import assess_candidate, rank_candidates
@@ -129,9 +130,9 @@ def test_title_alone_search_preserves_ambiguity_and_work_scope(client_factory):
     assert first.isbns == first.publishers == first.edition_languages == ()
     assert first.edition_publication_year is first.catalog_page_count is None
     assert len(transport.calls) == 1
-    assert parse_qs(urlsplit(transport.calls[0][0]).query)['title'] == [
-        'A shared title'
-    ]
+    sent = parse_qs(urlsplit(transport.calls[0][0]).query)
+    assert sent['q'] == ['title:"A shared title"']
+    assert sent['limit'] == ['50']
     assert docs == original
 
 
@@ -155,7 +156,8 @@ def test_bad_existing_hints_do_not_filter_out_candidates(client_factory):
     result = BookLookupService(OpenLibraryProvider(client)).lookup(query)
     assert len(result.candidates) == 1
     sent = parse_qs(urlsplit(transport.calls[0][0]).query)
-    assert set(sent) == {'title', 'limit', 'fields'}
+    assert set(sent) == {'q', 'limit', 'fields'}
+    assert sent['q'] == ['title:"A shared title"']
     evidence = {e.field: e.comparison for e in result.candidates[0].evidence}
     assert evidence['author'] == 'differs'
     assert evidence['publication_year'] == evidence['medium'] == 'unknown'
@@ -335,6 +337,8 @@ def test_malformed_and_repeated_records_are_flagged(client_factory):
     assert set(result.warnings) == {
         'malformed_candidate_omitted',
         'duplicate_record_omitted',
+        'exact_title_only',
+        'title_search_window_limited',
     }
 
 
@@ -349,7 +353,10 @@ def test_no_matches_and_missing_records(client_factory):
     from nomad_plugin_cawpile.metadata.http import HttpResponse
 
     client, _, _ = client_factory(
-        [{'docs': [], 'numFound': 0}, HttpResponse(404, {}, b'')]
+        [
+            {'docs': [], 'numFound': 0},
+            HttpResponse(404, {}, b''),
+        ]
     )
     provider = OpenLibraryProvider(client)
     assert (
@@ -380,8 +387,105 @@ def test_selected_ids_are_validated_without_requests(record_id, client_factory):
 def test_bounded_search_before_network(limit, client_factory):
     client, transport, _ = client_factory([])
     with pytest.raises(ValueError):
-        OpenLibraryProvider(client).search(LookupQuery(title='Book'), limit=limit)
+        BookLookupService(OpenLibraryProvider(client)).lookup(
+            LookupQuery(title='Book'), limit=limit
+        )
     assert transport.calls == []
+
+
+def test_search_pool_has_its_own_request_bound(client_factory):
+    client, transport, _ = client_factory([])
+    with pytest.raises(ValueError):
+        OpenLibraryProvider(client).search(LookupQuery(title='Book'), limit=51)
+    assert transport.calls == []
+
+
+def test_author_hint_ranks_the_retrieval_pool_before_the_display_cutoff(client_factory):
+    docs = [
+        {
+            'key': f'/works/OL{i}W',
+            'title': 'A shared title',
+            'author_name': ['Other Author'],
+        }
+        for i in range(1, 21)
+    ]
+    docs.append(
+        {'key': '/works/OL21W', 'title': 'A shared title', 'author_name': ['Han Kang']}
+    )
+    client, transport, _ = client_factory([{'docs': docs, 'numFound': 722}])
+    result = BookLookupService(OpenLibraryProvider(client)).lookup(
+        LookupQuery(title='A shared title', author='Han'), limit=10
+    )
+    assert len(result.candidates) == 10
+    assert result.candidates[0].metadata.authors == ('Han Kang',)
+    assert result.total is None and result.truncated
+    assert 'title_search_window_limited' in result.warnings
+    assert parse_qs(urlsplit(transport.calls[0][0]).query)['limit'] == ['50']
+
+
+def test_empty_exact_title_search_does_not_fall_back_to_fuzzy_search(client_factory):
+    client, transport, _ = client_factory([{'docs': [], 'numFound': 0}])
+    result = BookLookupService(OpenLibraryProvider(client)).lookup(
+        LookupQuery(title='A shared title', author='Incorrect hint')
+    )
+    assert not result.candidates and result.total == 0
+    assert len(result.sources) == len(transport.calls) == 1
+    assert 'exact_title_only' in result.warnings
+
+
+@pytest.mark.parametrize(
+    ('title', 'matches'),
+    [
+        ('Human Acts', True),
+        ('HUMAN ACTS', True),
+        ('Human—Acts', True),
+        ('Human act', False),
+        ('On Human Acts', False),
+        ('Human Acts: A Novel', False),
+        ('Canadian Human Rights Act', False),
+        ('Summary of Human Acts', False),
+    ],
+)
+def test_search_rejects_stemming_substrings_subtitles_and_derivatives(
+    title, matches, client_factory
+):
+    client, _, _ = client_factory(
+        [{'docs': [{'key': '/works/OL1W', 'title': title}], 'numFound': 1}]
+    )
+    result = BookLookupService(OpenLibraryProvider(client)).lookup(
+        LookupQuery(title='Human Acts')
+    )
+    assert bool(result.candidates) is matches
+    assert result.total == int(matches)
+
+
+def test_title_query_quotes_catalogue_syntax_literally(client_factory):
+    title = 'A "quoted" title: Han OR someone \\ else'
+    client, transport, _ = client_factory(
+        [{'docs': [{'key': '/works/OL1W', 'title': title}], 'numFound': 1}]
+    )
+    OpenLibraryProvider(client).search(LookupQuery(title=title))
+    sent = parse_qs(urlsplit(transport.calls[0][0]).query)['q'][0]
+    assert json.loads(sent.removeprefix('title:')) == title
+
+
+@pytest.mark.parametrize('author', [None, 'Han'])
+def test_human_acts_translated_work_is_in_the_shortlist(author, client_factory):
+    fixture = json.loads(
+        (Path(__file__).parents[1] / 'data/openlibrary/human_acts.json').read_text()
+    )
+    client, _, _ = client_factory([fixture['response']])
+    result = BookLookupService(OpenLibraryProvider(client)).lookup(
+        LookupQuery(title='Human Acts', author=author), limit=10
+    )
+    candidate = next(
+        c for c in result.candidates if c.record_id == '/works/OL17764836W'
+    )
+    assert 'Han Kang' in candidate.metadata.authors
+    assert 'Human Acts' in candidate.metadata.alternate_titles
+    assert candidate.metadata.suggested_edition_ids == ('/books/OL26362025M',)
+    assert candidate.scope == 'work' and not candidate.metadata.isbns
+    assert result.candidates[0] == candidate
 
 
 def test_editions_are_bounded_and_linked_to_selected_work(edition, client_factory):
@@ -432,9 +536,17 @@ def test_frozen_public_responses_remain_reviewable(client_factory):
         client, _, _ = client_factory([sample['response']])
         query = LookupQuery(**sample['query'])
         result = BookLookupService(OpenLibraryProvider(client)).lookup(query, limit=3)
-        assert result.total == sample['response']['numFound']
+        assert result.total is None or result.total <= sample['response']['numFound']
         assert result.requires_selection and result.mode == 'dry_run'
         assert all(candidate.scope == 'work' for candidate in result.candidates)
+        assert all(
+            normalized_title(query.title)
+            in {
+                normalized_title(title)
+                for title in (c.metadata.title, *c.metadata.alternate_titles)
+            }
+            for c in result.candidates
+        )
         if query.title == 'The Midnight Library' and query.author:
             assert result.candidates[0].metadata.title == query.title
             assert all(
@@ -445,7 +557,7 @@ def test_frozen_public_responses_remain_reviewable(client_factory):
                 result.candidates[0].metadata.authors
                 != result.candidates[1].metadata.authors
             )
-            assert any(
+            assert not any(
                 'possible_summary_or_study_guide' in c.warnings
                 for c in result.candidates
             )

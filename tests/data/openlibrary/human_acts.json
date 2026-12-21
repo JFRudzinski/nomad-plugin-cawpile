@@ -1,0 +1,268 @@
+{
+  "source_url": "https://openlibrary.org/search.json?q=title%3A%22Human+Acts%22&limit=10&fields=key%2Ctitle%2Cauthor_name%2Cauthor_key%2Cfirst_publish_year%2Ceditions%2Ceditions.key%2Ceditions.title%2Ceditions.language",
+  "retrieved_at": "2026-12-21T09:05:47.056318+00:00",
+  "response": {
+    "numFound": 49,
+    "start": 0,
+    "numFoundExact": true,
+    "num_found": 49,
+    "documentation_url": "https://openlibrary.org/dev/docs/api/search",
+    "q": "title:\"Human Acts\"",
+    "offset": null,
+    "docs": [
+      {
+        "author_key": [
+          "OL2671323A",
+          "OL12565920A"
+        ],
+        "author_name": [
+          "Han Kang",
+          "Alba Cunill Fulquet"
+        ],
+        "first_publish_year": 2014,
+        "key": "/works/OL17764836W",
+        "title": "소년이 온다",
+        "editions": {
+          "numFound": 6,
+          "start": 0,
+          "numFoundExact": true,
+          "docs": [
+            {
+              "key": "/books/OL26362025M",
+              "title": "Human Acts",
+              "language": [
+                "eng"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "author_key": [
+          "OL4869702A"
+        ],
+        "author_name": [
+          "M. Simone Roach"
+        ],
+        "first_publish_year": 1987,
+        "key": "/works/OL11560677W",
+        "title": "The human act of caring",
+        "editions": {
+          "numFound": 3,
+          "start": 0,
+          "numFoundExact": true,
+          "docs": [
+            {
+              "key": "/books/OL16601479M",
+              "title": "The human act of caring",
+              "language": [
+                "eng"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "author_key": [
+          "OL5642889A",
+          "OL2188130A",
+          "OL15395243A"
+        ],
+        "author_name": [
+          "Eric D'Arcy",
+          "Eric D'Arcy",
+          "eric d'arcy "
+        ],
+        "first_publish_year": 1963,
+        "key": "/works/OL12648338W",
+        "title": "Human acts",
+        "editions": {
+          "numFound": 7,
+          "start": 0,
+          "numFoundExact": true,
+          "docs": [
+            {
+              "key": "/books/OL58874850M",
+              "title": "human acts "
+            }
+          ]
+        }
+      },
+      {
+        "author_key": [
+          "OL77840A",
+          "OL6261776A"
+        ],
+        "author_name": [
+          "Heather Spears",
+          "Heather Spears"
+        ],
+        "first_publish_year": 1991,
+        "key": "/works/OL883669W",
+        "title": "Human acts",
+        "editions": {
+          "numFound": 2,
+          "start": 0,
+          "numFoundExact": true,
+          "docs": [
+            {
+              "key": "/books/OL1652060M",
+              "title": "Human acts",
+              "language": [
+                "eng"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "author_key": [
+          "OL9745993A"
+        ],
+        "author_name": [
+          "Can Laurens Löwe"
+        ],
+        "first_publish_year": 2021,
+        "key": "/works/OL25772232W",
+        "title": "Thomas Aquinas on the Metaphysics of the Human Act",
+        "editions": {
+          "numFound": 3,
+          "start": 0,
+          "numFoundExact": true,
+          "docs": [
+            {
+              "key": "/books/OL34703277M",
+              "title": "Thomas Aquinas on the Metaphysics of the Human Act",
+              "language": [
+                "eng"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "author_key": [
+          "OL29507A"
+        ],
+        "author_name": [
+          "Peter Baofu"
+        ],
+        "first_publish_year": 2020,
+        "key": "/works/OL26582686W",
+        "title": "Beyond Human Acting to Post-Human Acting",
+        "editions": {
+          "numFound": 1,
+          "start": 0,
+          "numFoundExact": true,
+          "docs": [
+            {
+              "key": "/books/OL35986958M",
+              "title": "Beyond Human Acting to Post-Human Acting",
+              "language": [
+                "eng"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "author_key": [
+          "OL13215831A",
+          "OL14435611A"
+        ],
+        "author_name": [
+          "Aquinas Thomas",
+          "Fathers of the English Dominican Provinc"
+        ],
+        "first_publish_year": 2015,
+        "key": "/works/OL41240031W",
+        "title": "On Human Acts",
+        "editions": {
+          "numFound": 1,
+          "start": 0,
+          "numFoundExact": true,
+          "docs": [
+            {
+              "key": "/books/OL56020059M",
+              "title": "On Human Acts",
+              "language": [
+                "eng"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "author_key": [
+          "OL38887A"
+        ],
+        "author_name": [
+          "Thomas Aquinas"
+        ],
+        "key": "/works/OL546757W",
+        "title": "Summa theologiae, volume 17",
+        "editions": {
+          "numFound": 1,
+          "start": 0,
+          "numFoundExact": true,
+          "docs": [
+            {
+              "key": "/books/OL21248503M",
+              "title": "Summa theologiae, volume 17"
+            }
+          ]
+        }
+      },
+      {
+        "author_key": [
+          "OL8227563A"
+        ],
+        "author_name": [
+          "Mahaffy"
+        ],
+        "first_publish_year": 2011,
+        "key": "/works/OL21501798W",
+        "title": "Chemistry - Human Act Owl PAC",
+        "editions": {
+          "numFound": 1,
+          "start": 0,
+          "numFoundExact": true,
+          "docs": [
+            {
+              "key": "/books/OL29148162M",
+              "title": "Chemistry - Human Act Owl PAC",
+              "language": [
+                "eng"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "author_key": [
+          "OL38887A"
+        ],
+        "author_name": [
+          "Thomas Aquinas"
+        ],
+        "first_publish_year": 2016,
+        "key": "/works/OL20235199W",
+        "title": "The Treatise on Happiness • The Treatise on Human Acts",
+        "editions": {
+          "numFound": 2,
+          "start": 0,
+          "numFoundExact": true,
+          "docs": [
+            {
+              "key": "/books/OL27428654M",
+              "title": "The Treatise on Happiness • The Treatise on Human Acts",
+              "language": [
+                "eng"
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

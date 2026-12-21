@@ -404,9 +404,11 @@ def _lookup_button(label, description):
 
 
 class BookLookupCandidate(ArchiveSection):
-    m_def = Section(label='Book candidate')
+    m_def = Section(label='Book candidate', label_quantity='label')
+    label = Quantity(type=str, label='Candidate')
     position = Quantity(type=int, label='Candidate number')
     title = Quantity(type=str)
+    matching_edition_titles = Quantity(type=str, label='Matching edition titles')
     authors = Quantity(type=str)
     kind = Quantity(type=str, label='Work or edition')
     record_id = Quantity(type=str, label='Catalogue identifier')

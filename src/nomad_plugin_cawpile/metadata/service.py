@@ -7,6 +7,8 @@ from dataclasses import replace
 from difflib import SequenceMatcher
 
 from nomad_plugin_cawpile.metadata.models import (
+    MAX_LOOKUP_RESULTS,
+    SEARCH_CANDIDATE_LIMIT,
     BookMetadata,
     LookupQuery,
     LookupResult,
@@ -262,7 +264,21 @@ class BookLookupService:
         self.provider = provider
 
     def lookup(self, query: LookupQuery, *, limit: int = 10) -> LookupResult:
-        return rank_candidates(query, self.provider.search(query, limit=limit))
+        if type(limit) is not int or not 1 <= limit <= MAX_LOOKUP_RESULTS:
+            raise ValueError(
+                f'Limit must be an integer from 1 to {MAX_LOOKUP_RESULTS}.'
+            )
+        result = rank_candidates(
+            query,
+            self.provider.search(
+                query, limit=limit if query.isbn else SEARCH_CANDIDATE_LIMIT
+            ),
+        )
+        return replace(
+            result,
+            candidates=result.candidates[:limit],
+            truncated=result.truncated or len(result.candidates) > limit,
+        )
 
     def resolve(
         self, record_id: str, *, query: LookupQuery | None = None

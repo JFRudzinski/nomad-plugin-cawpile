@@ -1,15 +1,19 @@
 """Open Library discovery keeps work metadata distinct from edition metadata."""
 
+import json
 import re
 from dataclasses import replace
 
 from nomad_plugin_cawpile.metadata.http import JsonClient, ProviderError
 from nomad_plugin_cawpile.metadata.isbn import canonical_isbn
 from nomad_plugin_cawpile.metadata.models import (
+    MAX_LOOKUP_RESULTS,
+    SEARCH_CANDIDATE_LIMIT,
     BookMetadata,
     LookupQuery,
     LookupResult,
     MetadataCandidate,
+    normalized_title,
 )
 
 PROVIDER = 'openlibrary'
@@ -26,7 +30,6 @@ SEARCH_FIELDS = ','.join(
         'editions.language',
     )
 )
-MAX_RESULTS = 25
 MAX_AUTHORS = 5
 ID_PATTERN = re.compile(r'^/(works/OL[0-9]+W|books/OL[0-9]+M|authors/OL[0-9]+A)$')
 
@@ -218,9 +221,9 @@ def _search_candidate(record):
     )
 
 
-def _bounds(limit, offset=0):
-    if type(limit) is not int or not 1 <= limit <= MAX_RESULTS:
-        raise ValueError(f'Limit must be an integer from 1 to {MAX_RESULTS}.')
+def _bounds(limit, offset=0, *, maximum=MAX_LOOKUP_RESULTS):
+    if type(limit) is not int or not 1 <= limit <= maximum:
+        raise ValueError(f'Limit must be an integer from 1 to {maximum}.')
     if type(offset) is not int or offset < 0:
         raise ValueError('Offset must be a nonnegative integer.')
 
@@ -230,25 +233,23 @@ class OpenLibraryProvider:
         self.client = client or JsonClient()
 
     def search(self, query: LookupQuery, *, limit: int = 10) -> LookupResult:
-        _bounds(limit)
+        _bounds(limit, maximum=SEARCH_CANDIDATE_LIMIT)
         if query.isbn:
             result = self._resolve(f'/isbn/{query.isbn}.json')
             return replace(result, query=query)
         # Existing author/language/publisher/year/medium are unverified hints.
         # Keep them out of the server query so they cannot suppress the right book.
+        params = {'limit': limit, 'fields': SEARCH_FIELDS}
         source = self.client.get(
             '/search.json',
-            {
-                'title': query.title,
-                'limit': limit,
-                'fields': SEARCH_FIELDS,
-            },
+            {'q': f'title:{json.dumps(query.title, ensure_ascii=False)}', **params},
         )
         if source is None or not isinstance(source.data.get('docs'), list):
             raise ProviderError(
                 'invalid_response', 'Open Library returned no search result list.'
             )
-        candidates, seen, warnings = [], set(), []
+        warnings = ['exact_title_only']
+        candidates, seen = [], set()
         for doc in source.data['docs'][:limit]:
             try:
                 candidate = _search_candidate(doc) if isinstance(doc, dict) else None
@@ -256,6 +257,16 @@ class OpenLibraryProvider:
                 candidate = None
             if candidate is None:
                 warnings.append('malformed_candidate_omitted')
+            elif normalized_title(query.title) not in {
+                normalized_title(title)
+                for title in (
+                    candidate.metadata.title,
+                    *candidate.metadata.alternate_titles,
+                )
+            }:
+                # The catalogue's phrase query still stems words and allows
+                # subtitles. CAWPILE only offers the known, complete title.
+                continue
             elif candidate.record_id not in seen:
                 candidates.append(candidate)
                 seen.add(candidate.record_id)
@@ -263,11 +274,14 @@ class OpenLibraryProvider:
                 warnings.append('duplicate_record_omitted')
         total = source.data.get('numFound', source.data.get('num_found'))
         total = total if type(total) is int and total >= 0 else None
+        complete = total is not None and total <= len(source.data['docs'][:limit])
+        if not complete:
+            warnings.append('title_search_window_limited')
         return LookupResult(
             PROVIDER,
             tuple(candidates),
-            total,
-            truncated=total is None or total > len(source.data['docs'][:limit]),
+            len(candidates) if complete else None,
+            truncated=not complete,
             sources=(source,),
             query=query,
             warnings=tuple(dict.fromkeys(warnings)),

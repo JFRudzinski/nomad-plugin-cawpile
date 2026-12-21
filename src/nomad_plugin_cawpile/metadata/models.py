@@ -2,10 +2,20 @@
 
 import hashlib
 import json
+import re
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal, Protocol
 
 from nomad_plugin_cawpile.metadata.isbn import canonical_isbn
+
+MAX_LOOKUP_RESULTS = 25
+SEARCH_CANDIDATE_LIMIT = 50
+
+
+def normalized_title(value: str) -> str:
+    value = unicodedata.normalize('NFKC', value).casefold()
+    return re.sub(r'[\W_]+', ' ', value).strip()
 
 
 @dataclass(frozen=True)

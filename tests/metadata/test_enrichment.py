@@ -15,6 +15,7 @@ from nomad_plugin_cawpile.actions.models import BookLookupRequest
 from nomad_plugin_cawpile.metadata import BookLookupService, OpenLibraryProvider
 from nomad_plugin_cawpile.metadata.eln import (
     COMMANDS,
+    candidate_rows,
     replace_lookup_state,
     run_command,
 )
@@ -25,7 +26,10 @@ from nomad_plugin_cawpile.metadata.enrichment import (
     build_preview,
 )
 from nomad_plugin_cawpile.metadata.models import fingerprint
-from nomad_plugin_cawpile.schema_packages.schema_package import BookMetadataLookup
+from nomad_plugin_cawpile.schema_packages.schema_package import (
+    BookLookupCandidate,
+    BookMetadataLookup,
+)
 
 
 @pytest.fixture
@@ -56,6 +60,32 @@ class MemoryStore:
         assert self.document == expected
         self.document = copy.deepcopy(updated)
         self.saves += 1
+
+
+def test_translated_candidate_label_keeps_the_matching_edition_visible():
+    row = candidate_rows(
+        {
+            'candidates': [
+                {
+                    'record_id': '/works/OL17764836W',
+                    'provider': 'openlibrary',
+                    'url': 'https://openlibrary.org/works/OL17764836W',
+                    'scope': 'work',
+                    'metadata': {
+                        'title': '소년이 온다',
+                        'alternate_titles': ['Human Acts'],
+                        'authors': ['Han Kang'],
+                    },
+                }
+            ]
+        }
+    )[0]
+    assert row['title'] == '소년이 온다'
+    assert row['matching_edition_titles'] == 'Human Acts'
+    assert row['label'] == '1. 소년이 온다 / Human Acts — Han Kang'
+    section = BookLookupCandidate.m_from_dict(row)
+    assert section.m_def.label_quantity == 'label'
+    assert section.matching_edition_titles == 'Human Acts'
 
 
 class Gateway:

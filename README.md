@@ -95,6 +95,15 @@ saving/processing to finish before the next action. Other form edits use **Save*
 
 1. Click **Find book candidates**, then **Load lookup results** once the action finishes.
    A title alone is sufficient. Search overrides and hints are optional.
+   Search checks up to 50 candidates before ranking and returning the requested
+   shortlist (10 by default, up to 25). Only exact complete-title matches are
+   offered, ignoring case and punctuation. The match can be to the work's title
+   or a matching translated edition title. There is no fuzzy-title fallback.
+   Author and other hints distinguish matching books without excluding them at
+   the provider. Counts refer to accepted title matches; if the search window is
+   incomplete, the form says that further exact matches may exist.
+   Translated works may have an original-language title; candidate labels and
+   **Matching edition titles** show the matching translated edition title too.
 2. Set **Selected candidate number**. Use **Show editions of selected work** and
    **Load lookup results** to explore editions. **Edition page** starts at one.
    A work match can be reviewed without selecting an edition, but supplies no

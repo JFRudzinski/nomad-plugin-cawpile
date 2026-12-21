@@ -43,11 +43,19 @@ def candidate_rows(report):
     rows = []
     for index, candidate in enumerate(report.get('candidates', []), 1):
         metadata = candidate['metadata']
+        titles = list(
+            dict.fromkeys([metadata['title'], *metadata.get('alternate_titles', [])])
+        )
+        authors = '; '.join(metadata.get('authors', [])) or '(not resolved)'
         rows.append(
             {
                 'position': index,
+                'label': f'{index}. {" / ".join(titles)} — {authors}',
                 'title': metadata['title'],
-                'authors': '; '.join(metadata.get('authors', [])) or '(not resolved)',
+                'matching_edition_titles': '; '.join(
+                    metadata.get('alternate_titles', [])
+                ),
+                'authors': authors,
                 'kind': candidate['scope'],
                 'record_id': candidate['record_id'],
                 'source_url': candidate['url'],
@@ -204,13 +212,19 @@ def _load(document, gateway):
         _show_preview(document)
     else:
         total, count = report.get('total'), len(report.get('candidates', []))
-        state['message'] = f'{count} candidates displayed' + (
+        exact = 'exact_title_only' in report.get('warnings', [])
+        description = 'exact title matches' if exact else 'candidates'
+        state['message'] = f'{count} {description} displayed' + (
             f' of {total}.' if total is not None else '.'
         )
+        if 'title_search_window_limited' in report.get('warnings', []):
+            state['message'] += (
+                ' More catalogue records exist; additional exact title matches may be outside the search window.'
+            )
         state['message'] += (
             ' Choose a candidate number, then show its editions or review it.'
             if count
-            else ' Try a different title or ISBN.'
+            else ' Check the full title or use an ISBN.'
         )
 
 
