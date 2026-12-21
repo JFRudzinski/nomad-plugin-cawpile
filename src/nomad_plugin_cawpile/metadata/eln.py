@@ -144,7 +144,9 @@ def _start(document, command, gateway):
     if command != 'find_candidates':
         _current_results(document)
         if not state.get('result') and state.get('workflow_id'):
+            position = state.get('selected_candidate', 1)
             _load(document, gateway)
+            state['selected_candidate'] = position
         candidate = selected_record(state)
         record_id = candidate['record_id']
         operation = 'editions' if command == 'show_editions' else 'resolve'

@@ -169,21 +169,26 @@ def test_automatic_loading_is_bounded_and_can_resume_without_redispatch(
 
 
 @pytest.mark.parametrize('command', ['show_editions', 'review_candidate'])
+@pytest.mark.parametrize('position', [1, 2])
 def test_selection_collects_a_completed_legacy_lookup_before_selecting(
     command,
+    position,
     resolved_report,
 ):
     query = BookLookupRequest(user_id='reader', title='A shared title')
     report = copy.deepcopy(resolved_report)
     report.update(operation='search', request_fingerprint=query.fingerprint)
     report['candidates'][0].update(record_id='/works/OL1W', scope='work')
+    other = copy.deepcopy(report['candidates'][0])
+    other['record_id'] = '/works/OL2W'
+    report['candidates'] = [report['candidates'][0], other]
     store = MemoryStore(
         {
             'data': {
                 'book': {'title': query.title},
                 'metadata_lookup': {
                     command: True,
-                    'selected_candidate': 1,
+                    'selected_candidate': position,
                     'workflow_id': 'workflow',
                     'workflow_status': 'PENDING',
                     'request_fingerprint': query.fingerprint,
@@ -195,7 +200,7 @@ def test_selection_collects_a_completed_legacy_lookup_before_selecting(
     gateway = Gateway(store, report)
     result = run_command(store, gateway)
     assert len(gateway.started) == 1
-    assert gateway.started[0].record_id == '/works/OL1W'
+    assert gateway.started[0].record_id == f'/works/OL{position}W'
     assert 'failed' not in result['data']['metadata_lookup']['message']
 
 
