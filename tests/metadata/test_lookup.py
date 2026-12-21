@@ -11,7 +11,7 @@ from nomad_plugin_cawpile.metadata import (
     LookupQuery,
     OpenLibraryProvider,
 )
-from nomad_plugin_cawpile.metadata.http import ProviderError
+from nomad_plugin_cawpile.metadata.http import HttpResponse, ProviderError
 from nomad_plugin_cawpile.metadata.isbn import canonical_isbn
 from nomad_plugin_cawpile.metadata.models import (
     BookMetadata,
@@ -258,6 +258,37 @@ def test_resolve_keeps_work_year_separate_and_follows_bounded_author_links(
     serialized = result.to_dict()
     serialized['sources'][0]['data']['title'] = 'Changed copy'
     assert result.sources[0].data['title'] == 'A shared title'
+
+
+@pytest.mark.parametrize('mismatch', ['work', 'language', 'identifier', 'missing'])
+def test_english_title_requires_a_verified_english_edition_of_the_selected_work(
+    mismatch,
+    edition,
+    work,
+    client_factory,
+):
+    work = {**work, 'title': '소년이 온다'}
+    edition = {**edition, 'title': 'Human Acts'}
+    if mismatch == 'work':
+        edition['works'] = [{'key': '/works/OL999W'}]
+    elif mismatch == 'language':
+        edition['languages'] = [{'key': '/languages/kor'}]
+    elif mismatch == 'identifier':
+        edition['key'] = '/books/OL999M'
+    else:
+        edition = HttpResponse(404, {}, b'')
+    client, _, _ = client_factory(
+        [work, edition, {'key': '/authors/OL1A', 'name': 'Han Kang'}]
+    )
+    result = OpenLibraryProvider(client).resolve(
+        '/works/OL1W', title_edition_id='/books/OL1M'
+    )
+    assert result.candidates[0].metadata.english_title is None
+    assert result.candidates[0].metadata.work_title == '소년이 온다'
+    assert any('english_title_edition_not_' in w for w in result.candidates[0].warnings)
+    assert not any(
+        source.data.get('key', '').startswith('/books/') for source in result.sources
+    )
 
 
 def test_isbn_lookup_requires_confirmation_and_reports_conflicting_hints(

@@ -281,9 +281,13 @@ class BookLookupService:
         )
 
     def resolve(
-        self, record_id: str, *, query: LookupQuery | None = None
+        self,
+        record_id: str,
+        *,
+        query: LookupQuery | None = None,
+        title_edition_id: str | None = None,
     ) -> LookupResult:
-        result = self.provider.resolve(record_id)
+        result = self.provider.resolve(record_id, title_edition_id=title_edition_id)
         return rank_candidates(query, result) if query else result
 
     def editions(

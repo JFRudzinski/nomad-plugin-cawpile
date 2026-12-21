@@ -156,6 +156,10 @@ def _edition(record):
         record_id,
         BookMetadata(
             title=title,
+            english_title=title if _languages(record) == ('eng',) else None,
+            english_title_edition_id=record_id
+            if _languages(record) == ('eng',)
+            else None,
             author_ids=author_ids,
             work_ids=work_ids,
             isbns=isbns,
@@ -183,6 +187,7 @@ def _work(record):
         record_id,
         BookMetadata(
             title=title,
+            work_title=title,
             author_ids=author_ids,
             work_ids=(record_id,),
             first_publication_year=_year(record.get('first_publish_date')),
@@ -198,6 +203,16 @@ def _search_candidate(record):
     docs = editions.get('docs', []) if isinstance(editions, dict) else []
     docs = (
         [doc for doc in docs if isinstance(doc, dict)] if isinstance(docs, list) else []
+    )
+    english = next(
+        (
+            doc
+            for doc in docs
+            if doc.get('language') == ['eng']
+            and _text(doc.get('title'))
+            and _record_id(doc.get('key'), 'books')
+        ),
+        None,
     )
     author_ids = (
         tuple(
@@ -215,6 +230,10 @@ def _search_candidate(record):
             authors=_texts(record.get('author_name')),
             author_ids=author_ids,
             alternate_titles=_texts([doc.get('title') for doc in docs]),
+            english_title=_text(english['title']) if english else None,
+            english_title_edition_id=_record_id(english['key'], 'books')
+            if english
+            else None,
             suggested_edition_ids=_references(docs, 'books'),
             first_publication_year=_positive_integer(record.get('first_publish_year')),
         ),
@@ -287,14 +306,23 @@ class OpenLibraryProvider:
             warnings=tuple(dict.fromkeys(warnings)),
         )
 
-    def resolve(self, record_id: str) -> LookupResult:
+    def resolve(
+        self, record_id: str, *, title_edition_id: str | None = None
+    ) -> LookupResult:
         if not (_record_id(record_id, 'works') or _record_id(record_id, 'books')):
             raise ValueError('Select an Open Library work or edition identifier.')
         if not record_id.startswith('/'):
             raise ValueError('Record identifiers must include /works/ or /books/.')
-        return self._resolve(f'{record_id}.json')
+        if title_edition_id and (
+            not _record_id(record_id, 'works')
+            or not _record_id(title_edition_id, 'books')
+        ):
+            raise ValueError(
+                'An English title edition requires a valid work and edition.'
+            )
+        return self._resolve(f'{record_id}.json', title_edition_id=title_edition_id)
 
-    def _resolve(self, path):
+    def _resolve(self, path, *, title_edition_id=None):
         source = self.client.get(path)
         if source is None:
             return LookupResult(PROVIDER, (), 0)
@@ -320,6 +348,10 @@ class OpenLibraryProvider:
         sources = [source]
         metadata, warnings = candidate.metadata, list(candidate.warnings)
         author_ids = metadata.author_ids
+        if title_edition_id:
+            metadata = self._english_title(
+                record_id, title_edition_id, metadata, sources, warnings
+            )
         if candidate.scope == 'edition' and len(metadata.work_ids) == 1:
             work_source = self.client.get(f'{metadata.work_ids[0]}.json')
             if work_source:
@@ -340,6 +372,7 @@ class OpenLibraryProvider:
                 metadata = replace(
                     metadata,
                     first_publication_year=work.metadata.first_publication_year,
+                    work_title=work.metadata.title,
                     source_subjects=metadata.source_subjects
                     or work.metadata.source_subjects,
                 )
@@ -353,6 +386,27 @@ class OpenLibraryProvider:
             candidate, metadata=metadata, warnings=tuple(dict.fromkeys(warnings))
         )
         return LookupResult(PROVIDER, (candidate,), 1, sources=tuple(sources))
+
+    def _english_title(self, record_id, title_edition_id, metadata, sources, warnings):
+        title_source = self.client.get(f'{title_edition_id}.json')
+        if title_source and title_source.data.get('key') == title_edition_id:
+            title_edition = _edition(title_source.data)
+            if (
+                record_id in title_edition.metadata.work_ids
+                and title_edition.metadata.english_title
+            ):
+                sources.append(title_source)
+                metadata = replace(
+                    metadata,
+                    english_title=title_edition.metadata.english_title,
+                    english_title_edition_id=title_edition_id,
+                    alternate_titles=(title_edition.metadata.english_title,),
+                )
+            else:
+                warnings.append('english_title_edition_not_verified')
+        else:
+            warnings.append('english_title_edition_not_found')
+        return metadata
 
     def _resolve_authors(self, author_ids):
         warnings, sources = [], []

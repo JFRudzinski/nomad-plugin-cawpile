@@ -25,11 +25,19 @@ class BookLookupRequest(BaseModel):
     record_id: str | None = Field(
         default=None, pattern=r'^/(works/OL[0-9]+W|books/OL[0-9]+M)$'
     )
+    title_edition_id: str | None = Field(default=None, pattern=r'^/books/OL[0-9]+M$')
     limit: int = Field(default=10, ge=1, le=25, strict=True)
     offset: int = Field(default=0, ge=0, strict=True)
 
     @model_validator(mode='after')
     def validate_request(self):
+        if self.title_edition_id and (
+            self.operation != 'resolve'
+            or not (self.record_id or '').startswith('/works/')
+        ):
+            raise ValueError(
+                'An English title edition requires a selected work to resolve.'
+            )
         if self.operation == 'search' and (self.record_id or self.offset):
             raise ValueError('Search uses a title or ISBN, not a selected record.')
         if self.operation != 'search' and not self.record_id:
@@ -54,6 +62,7 @@ class BookLookupRequest(BaseModel):
         return {
             'operation': self.operation,
             'record_id': self.record_id,
+            'title_edition_id': self.title_edition_id,
             'limit': self.limit,
             'offset': self.offset,
             'query': asdict(query) if query else None,

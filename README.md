@@ -93,7 +93,9 @@ For an older entry, add that optional subsection before using its controls.
 Each action button saves pending edits and executes its command. Wait for
 saving/processing to finish before the next action. Other form edits use **Save**.
 
-1. Click **Find book candidates**, then **Load lookup results** once the action finishes.
+1. Click **Find book candidates**. Each lookup waits up to 25 seconds and loads
+   its results automatically. If it takes longer, use **Load lookup results** later;
+   this collects the existing action without another catalogue request.
    A title alone is sufficient. Search overrides and hints are optional.
    Search checks up to 50 candidates before ranking and returning the requested
    shortlist (10 by default, up to 25). Only exact complete-title matches are
@@ -102,13 +104,15 @@ saving/processing to finish before the next action. Other form edits use **Save*
    Author and other hints distinguish matching books without excluding them at
    the provider. Counts refer to accepted title matches; if the search window is
    incomplete, the form says that further exact matches may exist.
-   Translated works may have an original-language title; candidate labels and
-   **Matching edition titles** show the matching translated edition title too.
-2. Set **Selected candidate number**. Use **Show editions of selected work** and
-   **Load lookup results** to explore editions. **Edition page** starts at one.
+   Candidate labels start with their one-based selection number and matching title.
+   **Catalogue work title** preserves the canonical work title, which may be in
+   the original language. **English title** is proposed only when an English
+   edition verifies it. The canonical work title is not assumed to be the original.
+2. Set **Selected candidate number** (starting at 1). Use **Show editions of selected work**
+   to explore editions. **Edition page** starts at one.
    A work match can be reviewed without selecting an edition, but supplies no
    edition-specific ISBN, publisher, page count, language, or publication year.
-3. Click **Review selected book**, then **Load lookup results** to see proposals.
+3. Click **Review selected book** to load proposals automatically.
 4. Review the current/proposed values and **Apply this change** checkboxes.
    Empty fields are checked initially; replacements of populated fields are not.
    Click **Apply checked changes** to accept the checked changes.

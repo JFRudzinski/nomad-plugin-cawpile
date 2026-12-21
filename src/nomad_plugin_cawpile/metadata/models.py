@@ -83,6 +83,9 @@ class SourceSnapshot:
 @dataclass(frozen=True)
 class BookMetadata:
     title: str
+    work_title: str | None = None
+    english_title: str | None = None
+    english_title_edition_id: str | None = None
     authors: tuple[str, ...] = ()
     alternate_titles: tuple[str, ...] = ()
     author_ids: tuple[str, ...] = ()
@@ -140,7 +143,9 @@ class LookupResult:
 class MetadataProvider(Protocol):
     def search(self, query: LookupQuery, *, limit: int = 10) -> LookupResult: ...
 
-    def resolve(self, record_id: str) -> LookupResult: ...
+    def resolve(
+        self, record_id: str, *, title_edition_id: str | None = None
+    ) -> LookupResult: ...
 
     def editions(
         self, work_id: str, *, limit: int = 10, offset: int = 0

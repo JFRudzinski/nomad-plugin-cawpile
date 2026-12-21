@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {saveMetadataAction} from '../../src/nomad_plugin_cawpile/gui/metadata-action-save.mjs'
+import {candidateLabel, saveMetadataAction} from '../../src/nomad_plugin_cawpile/gui/metadata-action-save.mjs'
 
 const schema = 'nomad_plugin_cawpile.schema_packages.schema_package.BookReading'
 
@@ -13,6 +13,7 @@ function fixture() {
     assert.equal(path, 'data')
     return data
   }, changeStack: [{path: 'data/metadata_lookup/query_title', action: 'upsert', new_value: 'Title alone', oldValue: undefined}]}
+  archive.clearChangeStack = () => { archive.changeStack = [] }
   const api = {post: async (url, payload) => {
     calls.push({url, payload})
     for (const {path, new_value} of payload.changes) {
@@ -34,7 +35,7 @@ test('action saves pending inputs and its command without replacing untouched ra
   assert.equal(raw.data.metadata_lookup.find_candidates, true)
   assert.deepEqual(raw.data.book.authors, [{name: 'Preserved author'}])
   assert.equal(raw.data.reading.hours_listened, 3)
-  assert.equal(archive.changeStack.length, 1, 'The caller clears edits only after success.')
+  assert.equal(archive.changeStack.length, 0, 'Submitted edits are cleared only after success.')
 })
 
 test('checked and unchecked field selections use the same edit request as Apply', async () => {
@@ -65,4 +66,30 @@ test('ambiguous commands and failed saves do not report success', async () => {
   api.post = async () => { throw new Error('Save failed') }
   await assert.rejects(saveMetadataAction(api, archive, structuredClone), /Save failed/)
   assert.equal(archive.changeStack.length, 1)
+})
+
+test('candidate list numbering agrees with the one-based selection control on later pages too', () => {
+  assert.equal(candidateLabel({label: '1. Human Acts — Han Kang'}, 0), '1. Human Acts — Han Kang')
+  assert.equal(candidateLabel({title: 'Human Acts'}, 10), '11. Human Acts')
+})
+
+test('edits typed during automatic loading remain available for Save', async () => {
+  const {archive, api} = fixture()
+  const original = api.post
+  api.post = async (...args) => {
+    await original(...args)
+    archive.changeStack.push({path: 'data/book/title', action: 'upsert', new_value: 'Concurrent correction'})
+  }
+  await saveMetadataAction(api, archive, structuredClone)
+  assert.equal(archive.changeStack.at(-1).new_value, 'Concurrent correction')
+})
+
+test('a second click cannot dispatch another action while the first is waiting', async () => {
+  const {archive, api} = fixture()
+  let release
+  api.post = () => new Promise(resolve => { release = resolve })
+  const first = saveMetadataAction(api, archive, structuredClone)
+  await assert.rejects(saveMetadataAction(api, archive, structuredClone), /Wait for the current/)
+  release()
+  assert.equal(await first, true)
 })

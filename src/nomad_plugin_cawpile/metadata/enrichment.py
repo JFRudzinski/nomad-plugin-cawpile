@@ -8,6 +8,8 @@ from nomad_plugin_cawpile.metadata.models import fingerprint
 
 FIELD_LABELS = {
     'title': 'Title',
+    'work_title': 'Catalogue work title',
+    'english_title': 'English title',
     'authors': 'Authors',
     'publisher': 'Publisher',
     'isbn': 'ISBN',
@@ -69,14 +71,29 @@ def _origins(field, candidate, sources):
         keys = set(metadata.get('author_ids', []))
         selected = [s for s in sources if s['data'].get('key') in keys]
         pointer = '/name'
-    elif field == 'first_publication_year':
+    elif field in ('first_publication_year', 'work_title'):
         keys = set(metadata.get('work_ids', []))
         selected = [s for s in sources if s['data'].get('key') in keys]
-        pointer = '/first_publish_date'
+        pointer = (
+            '/first_publish_date' if field == 'first_publication_year' else '/title'
+        )
     else:
-        selected = [s for s in sources if s['data'].get('key') == record_id]
+        source_id = (
+            metadata.get('english_title_edition_id')
+            if (
+                field == 'english_title'
+                or (
+                    field == 'title'
+                    and candidate['scope'] == 'work'
+                    and metadata.get('english_title')
+                )
+            )
+            else record_id
+        )
+        selected = [s for s in sources if s['data'].get('key') == source_id]
         pointer = {
             'title': '/title',
+            'english_title': '/title',
             'publisher': '/publishers',
             'isbn': '/isbn_13 or /isbn_10',
             'publication_year': '/publish_date',
@@ -104,7 +121,14 @@ def _origins(field, candidate, sources):
 def build_preview(book: dict, report: dict) -> dict:
     candidate = _validate_report(report)
     metadata = candidate['metadata']
-    values = {'title': metadata.get('title')}
+    values = {
+        'title': (
+            metadata.get('english_title') if candidate['scope'] == 'work' else None
+        )
+        or metadata.get('title'),
+        'work_title': metadata.get('work_title'),
+        'english_title': metadata.get('english_title'),
+    }
     warnings = candidate.get('warnings', [])
     if metadata.get('authors') and not any(
         w in warnings

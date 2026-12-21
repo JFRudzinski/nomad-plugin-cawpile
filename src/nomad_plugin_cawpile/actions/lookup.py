@@ -46,7 +46,11 @@ def execute_lookup(request: BookLookupRequest, service: BookLookupService) -> di
                 query=query,
             )
         else:
-            result = service.resolve(request.record_id, query=query)
+            result = service.resolve(
+                request.record_id,
+                query=query,
+                title_edition_id=request.title_edition_id,
+            )
         report = result.to_dict()
     except ProviderError as error:
         report = {

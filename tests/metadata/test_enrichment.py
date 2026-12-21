@@ -80,9 +80,9 @@ def test_translated_candidate_label_keeps_the_matching_edition_visible():
             ]
         }
     )[0]
-    assert row['title'] == '소년이 온다'
+    assert row['title'] == 'Human Acts'
     assert row['matching_edition_titles'] == 'Human Acts'
-    assert row['label'] == '1. 소년이 온다 / Human Acts — Han Kang'
+    assert row['label'] == '1. Human Acts / 소년이 온다 — Han Kang'
     section = BookLookupCandidate.m_from_dict(row)
     assert section.m_def.label_quantity == 'label'
     assert section.matching_edition_titles == 'Human Acts'
@@ -110,6 +110,136 @@ class Gateway:
 
 def trigger(store, command):
     store.document['data']['metadata_lookup'][command] = True
+
+
+@pytest.mark.parametrize('timeout', [False, True])
+def test_automatic_loading_is_bounded_and_can_resume_without_redispatch(
+    timeout,
+    resolved_report,
+):
+    store = MemoryStore(
+        {
+            'data': {
+                'book': {'title': 'A shared title'},
+                'metadata_lookup': {'find_candidates': True},
+            }
+        }
+    )
+    gateway = Gateway(store, copy.deepcopy(resolved_report))
+    gateway.report['operation'] = 'search'
+    timer = SimpleNamespace(seconds=0)
+    original_start = gateway.start
+
+    def start(request):
+        gateway.report['request_fingerprint'] = request.fingerprint
+        return original_start(request)
+
+    def poll(workflow_id):
+        # The recoverable action identifier is durable before the first wait.
+        assert store.document['data']['metadata_lookup']['workflow_id'] == workflow_id
+        gateway.polled.append(workflow_id)
+        if timeout or timer.seconds < 2:
+            return 'RUNNING', None
+        return 'COMPLETED', gateway.report
+
+    def sleep(seconds):
+        timer.seconds += seconds
+
+    gateway.start, gateway.poll = start, poll
+    result = run_command(
+        store, gateway, wait_seconds=3, clock=lambda: timer.seconds, sleep=sleep
+    )
+    state = result['data']['metadata_lookup']
+    assert len(gateway.started) == 1
+    if timeout:
+        assert timer.seconds == 3
+        assert state['result'] is None
+        assert 'Load lookup results' in state['message']
+        gateway.poll = lambda _: ('COMPLETED', gateway.report)
+        trigger(store, 'load_results')
+        state = run_command(store, gateway)['data']['metadata_lookup']
+    else:
+        assert timer.seconds == 2
+    assert state['workflow_status'] == 'COMPLETED'
+    assert state['candidates'][0]['position'] == 1
+    assert len(gateway.started) == 1
+    before = store.load()
+    run_command(store, gateway, wait_seconds=3)
+    assert store.load() == before
+
+
+@pytest.mark.parametrize('command', ['show_editions', 'review_candidate'])
+def test_selection_collects_a_completed_legacy_lookup_before_selecting(
+    command,
+    resolved_report,
+):
+    query = BookLookupRequest(user_id='reader', title='A shared title')
+    report = copy.deepcopy(resolved_report)
+    report.update(operation='search', request_fingerprint=query.fingerprint)
+    report['candidates'][0].update(record_id='/works/OL1W', scope='work')
+    store = MemoryStore(
+        {
+            'data': {
+                'book': {'title': query.title},
+                'metadata_lookup': {
+                    command: True,
+                    'selected_candidate': 1,
+                    'workflow_id': 'workflow',
+                    'workflow_status': 'PENDING',
+                    'request_fingerprint': query.fingerprint,
+                    'lookup_query_fingerprint': query.query().fingerprint,
+                },
+            }
+        }
+    )
+    gateway = Gateway(store, report)
+    result = run_command(store, gateway)
+    assert len(gateway.started) == 1
+    assert gateway.started[0].record_id == '/works/OL1W'
+    assert 'failed' not in result['data']['metadata_lookup']['message']
+
+
+def test_english_work_title_proposals_have_verified_edition_provenance(
+    work, edition, client_factory
+):
+    work = {**work, 'title': '소년이 온다'}
+    edition = {**edition, 'title': 'Human Acts'}
+    client, _, _ = client_factory(
+        [work, edition, {'key': '/authors/OL1A', 'name': 'Han Kang'}]
+    )
+    request = BookLookupRequest(
+        user_id='reader',
+        operation='resolve',
+        record_id='/works/OL1W',
+        title='Human Acts',
+        title_edition_id='/books/OL1M',
+    )
+    report = execute_lookup(request, BookLookupService(OpenLibraryProvider(client)))
+    preview = build_preview({'title': 'Human Acts'}, report)
+    changes = {c['field']: c for c in preview['changes']}
+    assert changes['work_title']['proposed_value'] == '소년이 온다'
+    assert changes['english_title']['proposed_value'] == 'Human Acts'
+    assert changes['english_title']['source']['records'][0]['url'].endswith(
+        '/books/OL1M.json'
+    )
+    assert changes['work_title']['source']['records'][0]['url'].endswith(
+        '/works/OL1W.json'
+    )
+    assert (
+        not {'isbn', 'publisher', 'catalog_page_count', 'edition_language'}
+        & changes.keys()
+    )
+    empty_preview = build_preview({}, report)
+    assert (
+        next(c for c in empty_preview['changes'] if c['field'] == 'title')[
+            'proposed_value'
+        ]
+        == 'Human Acts'
+    )
+    updated, history = apply_preview({'title': 'Human Acts'}, report, preview)
+    assert updated['title'] == updated['english_title'] == 'Human Acts'
+    assert updated['work_title'] == '소년이 온다'
+    assert history
 
 
 def test_preview_preserves_existing_values_and_preselects_only_empty_fields(

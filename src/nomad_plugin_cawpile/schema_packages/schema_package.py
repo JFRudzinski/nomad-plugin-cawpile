@@ -77,6 +77,17 @@ class BookDetails(ArchiveSection):
     )
 
     title = Quantity(type=str, a_eln={'component': 'StringEditQuantity'})
+    english_title = Quantity(
+        type=str,
+        description='English title verified from an English-language edition, when available.',
+        a_eln={'component': 'StringEditQuantity'},
+    )
+    work_title = Quantity(
+        type=str,
+        label='Catalogue work title',
+        description='Canonical work title from the catalogue. This can be the original-language title, but the catalogue does not guarantee that it is the original title.',
+        a_eln={'component': 'StringEditQuantity'},
+    )
     authors = SubSection(section_def=BookAuthor, repeats=True)
     author_display = Quantity(
         type=str,
@@ -408,6 +419,8 @@ class BookLookupCandidate(ArchiveSection):
     label = Quantity(type=str, label='Candidate')
     position = Quantity(type=int, label='Candidate number')
     title = Quantity(type=str)
+    english_title = Quantity(type=str)
+    work_title = Quantity(type=str, label='Catalogue work title')
     matching_edition_titles = Quantity(type=str, label='Matching edition titles')
     authors = Quantity(type=str)
     kind = Quantity(type=str, label='Work or edition')
@@ -436,7 +449,7 @@ class BookMetadataChange(ArchiveSection):
 class BookMetadataLookup(ArchiveSection):
     m_def = Section(
         label='Find book metadata',
-        description='Find candidates, select a work or edition, load the result, and review the checked field changes before applying. Existing metadata may be inaccurate; author and other search hints are optional.',
+        description='Find candidates, select a work or edition, and review the checked field changes before applying. Each lookup waits up to 25 seconds and loads results automatically. Use Load lookup results if it takes longer. Existing metadata may be inaccurate; author and other search hints are optional.',
         a_display={
             'visible': {
                 'exclude': [
@@ -503,7 +516,7 @@ class BookMetadataLookup(ArchiveSection):
     message = Quantity(type=str, label='Metadata lookup message')
     load_results = _lookup_button(
         'Load lookup results',
-        'Collect the saved result of this entry’s action; does not query Open Library.',
+        'Recover a slow or interrupted lookup; results normally load automatically within 25 seconds. Does not query Open Library.',
     )
     candidates = SubSection(section_def=BookLookupCandidate, repeats=True)
     selected_candidate = Quantity(

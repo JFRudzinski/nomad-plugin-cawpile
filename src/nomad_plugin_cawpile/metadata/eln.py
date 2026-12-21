@@ -1,6 +1,7 @@
 """Durable ELN command bridge; provider requests belong to the registered action."""
 
 import copy
+import time
 import uuid
 
 from nomad_plugin_cawpile.actions import ACTION_ID
@@ -29,6 +30,7 @@ QUERY_FIELDS = (
     'publication_year',
     'medium',
 )
+AUTO_LOAD_SECONDS = 25
 
 
 def entry_query(document):
@@ -44,14 +46,16 @@ def candidate_rows(report):
     for index, candidate in enumerate(report.get('candidates', []), 1):
         metadata = candidate['metadata']
         titles = list(
-            dict.fromkeys([metadata['title'], *metadata.get('alternate_titles', [])])
+            dict.fromkeys([*metadata.get('alternate_titles', []), metadata['title']])
         )
         authors = '; '.join(metadata.get('authors', [])) or '(not resolved)'
         rows.append(
             {
                 'position': index,
                 'label': f'{index}. {" / ".join(titles)} — {authors}',
-                'title': metadata['title'],
+                'title': titles[0],
+                'work_title': metadata.get('work_title'),
+                'english_title': metadata.get('english_title'),
                 'matching_edition_titles': '; '.join(
                     metadata.get('alternate_titles', [])
                 ),
@@ -71,6 +75,10 @@ def candidate_rows(report):
 
 def selected_record(state):
     candidates = (state.get('result') or {}).get('candidates', [])
+    if not candidates:
+        raise ReviewError(
+            'No candidates are loaded. Use Load lookup results to collect the lookup, or find candidates again.'
+        )
     position = state.get('selected_candidate', 1)
     if type(position) is not int or not 1 <= position <= len(candidates):
         raise ReviewError('Choose a candidate number from the current results.')
@@ -132,12 +140,16 @@ def _start(document, command, gateway):
                 'A lookup is still running. Load its results before starting another.'
             )
     query = entry_query(document)
-    operation, record_id = 'search', None
+    operation, record_id, title_edition_id = 'search', None, None
     if command != 'find_candidates':
         _current_results(document)
+        if not state.get('result') and state.get('workflow_id'):
+            _load(document, gateway)
         candidate = selected_record(state)
         record_id = candidate['record_id']
         operation = 'editions' if command == 'show_editions' else 'resolve'
+        if operation == 'resolve' and candidate['scope'] == 'work':
+            title_edition_id = candidate['metadata'].get('english_title_edition_id')
         if operation == 'editions' and candidate['scope'] != 'work':
             record_id = state.get('edition_work_id')
             if not record_id or record_id not in candidate['metadata'].get(
@@ -155,6 +167,7 @@ def _start(document, command, gateway):
         entry_id=gateway.entry_id,
         operation=operation,
         record_id=record_id,
+        title_edition_id=title_edition_id,
         **{name: getattr(query, name) for name in QUERY_FIELDS},
         limit=state.get('result_limit') or 10,
         offset=(page - 1) * (state.get('result_limit') or 10)
@@ -167,7 +180,7 @@ def _start(document, command, gateway):
         lookup_query_fingerprint=query.fingerprint,
         workflow_id=gateway.start(request),
         workflow_status='PENDING',
-        message='Lookup started. Use Load lookup results to collect the result.',
+        message='Lookup started. Waiting for results automatically.',
         preview=None,
         changes=[],
         result=None,
@@ -258,7 +271,9 @@ def _perform(document, command, gateway):
         )
 
 
-def run_command(store, gateway):
+def run_command(
+    store, gateway, *, wait_seconds=0, clock=time.monotonic, sleep=time.sleep
+):
     """Consume and save the trigger BEFORE launching any action or polling it.
 
     A crash after launch may leave an orphaned action visible in NOMAD Actions;
@@ -278,15 +293,45 @@ def run_command(store, gateway):
     )
     store.save(original, document)
     claimed = copy.deepcopy(document)
+    performed = False
     try:
         if len(commands) != 1:
             raise ReviewError('Use one metadata action at a time.')
         updated = copy.deepcopy(document)
         _perform(updated, commands[0], gateway)
         document = updated
+        performed = True
     except Exception as error:
         state['message'] = f'Metadata operation failed: {error}'
     store.save(claimed, document)
+    if commands[0] in ('find_candidates', 'show_editions', 'review_candidate') and (
+        document['data']['metadata_lookup'].get('workflow_status') == 'PENDING'
+        and wait_seconds > 0
+        and performed
+    ):
+        # Persist the action identity before waiting: a timeout or interrupted
+        # request can always be recovered with Load lookup results.
+        pending = copy.deepcopy(document)
+        state = document['data']['metadata_lookup']
+        deadline = clock() + wait_seconds
+        try:
+            while True:
+                _load(document, gateway)
+                remaining = deadline - clock()
+                if state['workflow_status'] not in ('PENDING', 'RUNNING'):
+                    break
+                if remaining <= 0:
+                    state['message'] = (
+                        f'Lookup is still {state["workflow_status"].lower()} after {wait_seconds:g} seconds. '
+                        'Use Load lookup results to collect it later; do not start a duplicate search.'
+                    )
+                    break
+                sleep(min(1, remaining))
+        except Exception as error:
+            state['message'] = (
+                f'Automatic result loading failed: {error}. Use Load lookup results to retry.'
+            )
+        store.save(pending, document)
     return document
 
 
@@ -363,6 +408,7 @@ def normalize_lookup(section, archive, logger):
         document = run_command(
             RawEntryStore(archive.m_context, archive.metadata.mainfile),
             NomadActionGateway(archive),
+            wait_seconds=AUTO_LOAD_SECONDS,
         )
         replace_lookup_state(section, document['data']['metadata_lookup'])
         if 'book' in document['data']:
