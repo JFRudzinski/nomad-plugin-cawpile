@@ -4,6 +4,20 @@ const pending = new WeakSet()
 
 const lookupPath = 'data/metadata_lookup'
 const optionCommands = ['find_candidates', 'show_editions', 'load_results', 'refresh_preview']
+const candidateCommands = ['choose_book', 'choose_edition', 'review_work']
+
+function resetButtonFlags(archive, state) {
+  const reset = (section, path, buttons) => {
+    for (const button of buttons) {
+      if (section?.[button] === true) {
+        archive.submitElementChange(`${path}/${button}`, 'upsert', false, undefined, true)
+      }
+    }
+  }
+  reset(state, lookupPath, commands)
+  reset(state?.more_options, `${lookupPath}/more_options`, optionCommands)
+  state?.candidates?.forEach((candidate, index) => reset(candidate, `${lookupPath}/candidates/${index}`, candidateCommands))
+}
 
 export function searchTitleDefault(value, archive, path) {
   if (path === `${lookupPath}/query_title` && (value === undefined || value === null || value === '')) {
@@ -57,7 +71,15 @@ async function destination(api, entryId, request) {
 export async function saveMetadataAction(api, archive, serialize) {
   const data = archive.getValue('data')
   if (serialize({m_def: data?.m_def})?.m_def !== schema) return false
-  const selected = requestedCommands(data.metadata_lookup)
+  let selected
+  try {
+    selected = requestedCommands(data.metadata_lookup)
+  } finally {
+    // Native action fields live outside the change stack. A refetch can keep
+    // their true value when the same array slot changes from work to edition.
+    // Consume UI triggers immediately, independently of server-side receipts.
+    resetButtonFlags(archive, data.metadata_lookup)
+  }
   if (!selected.length) return false
   if (selected.length !== 1) throw new Error('Use one metadata action at a time.')
   if (pending.has(archive)) throw new Error('Wait for the current metadata action to finish.')

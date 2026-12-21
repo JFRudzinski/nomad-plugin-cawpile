@@ -24,6 +24,13 @@ function fixture() {
     return data
   }, changeStack: [{path: 'data/metadata_lookup/query_title', action: 'upsert', new_value: 'Title alone', oldValue: undefined}]}
   archive.clearChangeStack = () => { archive.changeStack = [] }
+  archive.submitElementChange = (path, action, value, index, skipChangeStack) => {
+    assert.equal(skipChangeStack, true)
+    const keys = path.split('/').slice(1)
+    let target = data
+    for (const key of keys.slice(0, -1)) target = target[key]
+    target[keys.at(-1)] = value
+  }
   const api = {post: async (url, payload) => {
     calls.push({url, payload})
     for (const {path, new_value} of payload.changes) {
@@ -73,6 +80,7 @@ test('ambiguous commands and failed saves do not report success', async () => {
   await assert.rejects(saveMetadataAction(api, archive, structuredClone), /one metadata action/)
   assert.deepEqual(calls, [])
   delete data.metadata_lookup.apply_changes
+  data.metadata_lookup.find_candidates = true
   api.post = async () => { throw new Error('Save failed') }
   await assert.rejects(saveMetadataAction(api, archive, structuredClone), /Save failed/)
   assert.equal(archive.changeStack.length, 1)
@@ -90,10 +98,11 @@ test('edits typed during automatic loading remain available for Save', async () 
 })
 
 test('a second click cannot dispatch another action while the first is waiting', async () => {
-  const {archive, api} = fixture()
+  const {data, archive, api} = fixture()
   let release
   api.post = () => new Promise(resolve => { release = resolve })
   const first = saveMetadataAction(api, archive, structuredClone)
+  data.metadata_lookup.find_candidates = true
   await assert.rejects(saveMetadataAction(api, archive, structuredClone), /Wait for the current/)
   release()
   assert.equal(await first, true)
@@ -113,6 +122,7 @@ test('choosing a book saves its identity and requests navigation to its first lo
     }}}}}
   }
   assert.deepEqual(await saveMetadataAction(api, archive, structuredClone), {navigation: 'data/metadata_lookup/candidates/0'})
+  assert.equal(data.metadata_lookup.candidates[0].choose_book, false)
   assert.deepEqual(raw.data.metadata_lookup.selection, {record_id: '/works/OL1W', scope: 'work', result_fingerprint: 'search-results', operation: 'editions'})
   assert.equal(raw.data.metadata_lookup.choose_candidate, true)
   assert.equal(calls[1].url, 'entries/entry/archive/query')
@@ -136,8 +146,27 @@ test('choosing an edition opens the review and retains newly typed edits while w
     if (args[0].endsWith('/archive/query')) archive.changeStack.push({path: 'data/book/title', new_value: 'New edit'})
     return response
   }
+  data.metadata_lookup.candidates[0].choose_edition = true
   assert.equal(await saveMetadataAction(api, archive, structuredClone), true)
   assert.equal(archive.changeStack[0].new_value, 'New edit')
+})
+
+test('a reused candidate section does not retain the previous book button when selecting an edition', async () => {
+  const {data, archive, api, calls} = fixture()
+  archive.changeStack = []
+  const candidate = {record_id: '/works/OL1W', kind: 'work', result_fingerprint: 'works', choose_book: true}
+  data.metadata_lookup = {candidates: [candidate]}
+  const edit = api.post
+  api.post = async (url, body) => {
+    if (url.endsWith('/edit')) return edit(url, body)
+    return {data: {archive: {data: {metadata_lookup: {workflow_status: 'COMPLETED', request: {operation: 'resolve'}}}}}}
+  }
+  await saveMetadataAction(api, archive, structuredClone)
+  Object.assign(candidate, {record_id: '/books/OL1M', kind: 'edition', result_fingerprint: 'editions', choose_edition: true})
+  await saveMetadataAction(api, archive, structuredClone)
+  assert.equal(calls.filter(call => call.url.endsWith('/edit')).length, 2)
+  assert.equal(candidate.choose_book, false)
+  assert.equal(candidate.choose_edition, false)
 })
 
 test('advanced controls dispatch the parent command without replacing unread options', async () => {
