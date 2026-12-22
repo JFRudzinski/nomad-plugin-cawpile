@@ -283,7 +283,8 @@ def test_automatic_loading_is_bounded_and_can_resume_without_redispatch(
     else:
         assert timer.seconds == 2
     assert state['workflow_status'] == 'COMPLETED'
-    assert state['candidates'][0]['position'] == 1
+    assert not state['candidates']
+    assert candidate_rows(state['result'])[0]['position'] == 1
     assert len(gateway.started) == 1
     before = store.load()
     run_command(store, gateway, wait_seconds=3)
@@ -972,3 +973,23 @@ def test_broader_action_is_a_distinct_explicit_request():
             record_id='/works/OL1W',
             search_mode='broad',
         )
+
+
+def test_old_candidate_button_flags_are_consumed_by_explicit_commands():
+    row = {
+        'choose_book': True,
+        'choose_edition': True,
+        'review_work': True,
+        'name': 'Keep this row',
+    }
+    state = {
+        'open_options': True,
+        **{
+            key: [copy.deepcopy(row)]
+            for key in ('candidates', 'book_candidates', 'edition_candidates')
+        },
+    }
+    store = MemoryStore({'data': {'metadata_lookup': state}})
+    updated = run_command(store, Gateway(store))['data']['metadata_lookup']
+    for key in ('candidates', 'book_candidates', 'edition_candidates'):
+        assert updated[key] == [{'name': 'Keep this row'}]

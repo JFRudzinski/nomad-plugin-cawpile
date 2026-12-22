@@ -116,7 +116,7 @@ def candidate_rows(report):
                 'format': metadata.get('physical_format'),
                 'original_language': ', '.join(metadata.get('original_languages', [])),
                 'warnings': '; '.join(
-                    'Catalogue credits may mix authors and translators; verify names before applying.'
+                    'Catalogue credits may mix authors and translators; verify names before applying'
                     if warning == 'author_roles_unverified'
                     else warning.replace('_', ' ')
                     for warning in candidate.get('warnings', [])
@@ -296,7 +296,7 @@ def _load(document, gateway):
         return
     state.update(
         result=retain_work_evidence(report, state.get('book_result')),
-        candidates=candidate_rows(report),
+        candidates=[],
         selected_candidate=1,
         preview=None,
         changes=[],
@@ -447,6 +447,13 @@ def _perform(document, command, gateway):
         )
 
 
+def _reset_candidate_buttons(state):
+    for collection in ('candidates', 'book_candidates', 'edition_candidates'):
+        for candidate in state.get(collection) or []:
+            for name in ('choose_book', 'choose_edition', 'review_work'):
+                candidate.pop(name, None)
+
+
 def run_command(
     store, gateway, *, wait_seconds=0, clock=time.monotonic, sleep=time.sleep
 ):
@@ -463,6 +470,7 @@ def run_command(
         return document
     for name in COMMANDS:
         state[name] = False
+    _reset_candidate_buttons(state)
     state.update(
         command_receipt=str(uuid.uuid4()),
         message='Processing the requested metadata operation.',
