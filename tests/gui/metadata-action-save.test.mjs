@@ -204,3 +204,19 @@ test('broader search saves the visible title and preserves unread book results',
   assert.equal(raw.data.metadata_lookup.query_title, data.book.title)
   assert.equal(raw.data.metadata_lookup.book_candidates[0].record_id, '/works/OL1W')
 })
+
+test('editing the same field in place while waiting keeps the newer value unsaved', async () => {
+  const {data, api, archive} = fixture()
+  const change = {path: 'data/metadata_lookup/query_title', action: 'upsert', new_value: 'Old title'}
+  archive.changeStack = [change]
+  data.metadata_lookup = {find_broad_candidates: true, query_title: 'Old title'}
+  const post = api.post
+  api.post = async (...args) => {
+    const response = await post(...args)
+    change.new_value = 'Newer title typed during lookup'
+    return response
+  }
+  await saveMetadataAction(api, archive, structuredClone)
+  assert.equal(archive.changeStack.length, 1)
+  assert.equal(archive.changeStack[0].new_value, 'Newer title typed during lookup')
+})

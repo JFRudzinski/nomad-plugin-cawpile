@@ -93,6 +93,9 @@ export async function saveMetadataAction(api, archive, serialize) {
     action,
     new_value: serialize(Array.isArray(new_value) ? new_value.filter(value => value !== undefined) : new_value),
   }))
+  // Archive edits can update an existing change object in place. Identity and
+  // stack length alone cannot tell whether the user typed a newer value.
+  const submittedSnapshot = JSON.stringify(changes)
   if (['find_candidates', 'find_broad_candidates'].includes(request.command) && !data.metadata_lookup?.query_title && data.book?.title &&
       !changes.some(change => change.path === `${lookupPath}/query_title`)) {
     changes.push({path: `${lookupPath}/query_title`, action: 'upsert', new_value: data.book.title})
@@ -105,7 +108,11 @@ export async function saveMetadataAction(api, archive, serialize) {
     const navigation = request.navigate ? await destination(api, encodeURIComponent(archive.entry.entry_id), request) : undefined
     // Waiting for the action can take 25 seconds. Keep edits made in that time
     // available for Save, rather than clearing them when this request finishes.
-    if (archive.changeStack.length === submitted.length && submitted.every((change, index) => archive.changeStack[index] === change)) {
+    const currentSnapshot = JSON.stringify(archive.changeStack.map(({path, action, new_value}) => ({
+      path, action,
+      new_value: serialize(Array.isArray(new_value) ? new_value.filter(value => value !== undefined) : new_value),
+    })))
+    if (currentSnapshot === submittedSnapshot) {
       archive.clearChangeStack()
       return navigation ? {navigation} : true
     }
