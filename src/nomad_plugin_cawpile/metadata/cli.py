@@ -12,6 +12,21 @@ from nomad_plugin_cawpile.metadata.openlibrary import OpenLibraryProvider
 from nomad_plugin_cawpile.metadata.service import BookLookupService
 
 
+def _validate_operation(args):
+    if args.operation == 'search' and (args.record_id or args.offset):
+        raise ValueError(
+            'Search uses a title or ISBN; record IDs and offsets are for selected records.'
+        )
+    if args.operation != 'search' and not args.record_id:
+        raise ValueError('Provide --record-id for resolve or editions.')
+    if args.operation == 'resolve' and args.offset:
+        raise ValueError('Offsets apply only to edition lists.')
+    if args.broad and args.operation != 'search':
+        raise ValueError('--broad applies only to book searches.')
+    if args.output and args.output.exists():
+        raise ValueError('The output file already exists; choose a new path.')
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=('search', 'resolve', 'editions'))
@@ -39,6 +54,11 @@ def main(argv=None):
     )
     parser.add_argument('--offset', type=int, default=0, help='Edition-list offset.')
     parser.add_argument(
+        '--broad',
+        action='store_true',
+        help='Use broader spelling/title matches for search; exact title is the default.',
+    )
+    parser.add_argument(
         '--user-agent', default=os.environ.get('CAWPILE_BOOKS_USER_AGENT')
     )
     parser.add_argument(
@@ -65,22 +85,13 @@ def main(argv=None):
             (args.author, args.language, args.publisher, args.year, args.medium)
         ):
             raise ValueError('Provide a title or ISBN when using ranking hints.')
-        if args.operation == 'search' and (args.record_id or args.offset):
-            raise ValueError(
-                'Search uses a title or ISBN; record IDs and offsets are for selected records.'
-            )
-        if args.operation != 'search' and not args.record_id:
-            raise ValueError('Provide --record-id for resolve or editions.')
-        if args.operation == 'resolve' and args.offset:
-            raise ValueError('Offsets apply only to edition lists.')
-        if args.output and args.output.exists():
-            raise ValueError('The output file already exists; choose a new path.')
+        _validate_operation(args)
         client = JsonClient(
             HttpPolicy(user_agent=args.user_agent) if args.user_agent else None
         )
         service = BookLookupService(OpenLibraryProvider(client))
         if args.operation == 'search':
-            result = service.lookup(query, limit=args.limit)
+            result = service.lookup(query, limit=args.limit, broad=args.broad)
         elif args.operation == 'resolve':
             result = service.resolve(args.record_id, query=query)
         else:

@@ -127,6 +127,7 @@ def test_candidate_button_uses_identity_and_preserves_search_hints(
     query = BookLookupRequest(
         user_id='reader', title='A shared title', publisher='Ranking hint'
     )
+    report['query_fingerprint'] = query.query().fingerprint
     state = {
         'choose_candidate': True,
         'query_publisher': 'Ranking hint',
@@ -383,7 +384,8 @@ def test_preview_preserves_existing_values_and_preselects_only_empty_fields(
     changes = {c['field']: c for c in preview['changes']}
     assert not changes['authors']['accept'] and not changes['publisher']['accept']
     assert changes['isbn']['accept'] and changes['publication_year']['accept']
-    assert changes['first_publication_year']['proposed_value'] == 1954
+    assert changes['publication_year']['proposed_value'] == 1954
+    assert changes['edition_publication_year']['proposed_value'] == 1988
     updated, history = apply_preview(
         book, resolved_report, preview, now=datetime(2026, 12, 8, tzinfo=UTC)
     )
@@ -391,8 +393,9 @@ def test_preview_preserves_existing_values_and_preselects_only_empty_fields(
     assert updated['authors'] == before['authors']
     assert updated['publisher'] == before['publisher']
     assert updated['isbn'] == '9780140328721'
-    assert updated['publication_year'] == 1988
-    assert updated['first_publication_year'] == 1954
+    assert updated['publication_year'] == 1954
+    assert updated['edition_publication_year'] == 1988
+    assert 'first_publication_year' not in updated
     assert updated['edition_language'] == 'eng'
     assert (
         updated['original_language'] == 'French' and updated['main_genre'] == 'My genre'
@@ -828,3 +831,144 @@ def test_failed_apply_does_not_partially_update_the_book(resolved_report):
     result = run_command(store, Gateway(store))
     assert result['data']['book'] == book
     assert 'failed' in result['data']['metadata_lookup']['message']
+
+
+def test_search_and_edition_lists_survive_review_and_allow_choosing_another_work(
+    edition, work, client_factory
+):
+    docs = [
+        {'key': f'/works/OL{i}W', 'title': 'A shared title', 'first_publish_year': 1954}
+        for i in (1, 2)
+    ]
+    client, _, _ = client_factory(
+        [
+            {'docs': docs, 'numFound': 2},
+            {'entries': [edition], 'size': 1},
+            edition,
+            work,
+            {'key': '/authors/OL1A', 'name': 'Right Author'},
+            {
+                'entries': [
+                    dict(edition, key='/books/OL2M', works=[{'key': '/works/OL2W'}])
+                ],
+                'size': 1,
+            },
+        ]
+    )
+    service = BookLookupService(OpenLibraryProvider(client))
+    store = MemoryStore(
+        {'data': {'book': {'title': 'A shared title'}, 'metadata_lookup': {}}}
+    )
+
+    class LiveGateway(Gateway):
+        def start(self, request):
+            identity = super().start(request)
+            self.report = execute_lookup(request, service)
+            return identity
+
+    gateway = LiveGateway(store)
+
+    def command(name, row=None, operation=None):
+        if row:
+            store.document['data']['metadata_lookup']['selection'] = {
+                'record_id': row['record_id'],
+                'scope': row['kind'],
+                'result_fingerprint': row['result_fingerprint'],
+                'operation': operation,
+            }
+        trigger(store, name)
+        state = run_command(store, gateway, wait_seconds=1)['data']['metadata_lookup']
+        assert 'failed' not in state['message'].lower(), state['message']
+        return state
+
+    found = command('find_candidates')
+    books = copy.deepcopy(found['book_candidates'])
+    listed = command('choose_candidate', books[0], 'editions')
+    editions = copy.deepcopy(listed['edition_candidates'])
+    reviewed = command('choose_candidate', editions[0], 'resolve')
+    assert reviewed['changes']
+    assert reviewed['book_candidates'] == books
+    assert reviewed['edition_candidates'] == editions
+    changed = command('choose_candidate', books[1], 'editions')
+    assert changed['edition_candidates'][0]['record_id'] == '/books/OL2M'
+    assert changed['book_candidates'] == books
+    assert gateway.started[-1].record_id == '/works/OL2W'
+
+
+def test_original_year_never_falls_back_to_edition_year(resolved_report):
+    report = copy.deepcopy(resolved_report)
+    report['candidates'][0]['metadata']['first_publication_year'] = None
+    changes = {c['field']: c for c in build_preview({}, report)['changes']}
+    assert 'publication_year' not in changes
+    assert changes['edition_publication_year']['proposed_value'] == 1988
+
+
+def test_additional_safe_metadata_proposals_and_role_ambiguity(resolved_report):
+    report = copy.deepcopy(resolved_report)
+    metadata = report['candidates'][0]['metadata']
+    metadata.update(translators=['Named Translator'], original_languages=['kor'])
+    edition_source, work_source = report['sources'][:2]
+    edition_source['data']['contributors'] = [
+        {'role': 'Translator', 'name': 'Named Translator'}
+    ]
+    work_source['data']['original_languages'] = [{'key': '/languages/kor'}]
+    for source in (edition_source, work_source):
+        source['sha256'] = fingerprint(source['data'])
+    report['candidates'][0]['warnings'] = ['author_roles_unverified']
+    changes = {c['field']: c for c in build_preview({}, report)['changes']}
+    assert changes['translator']['proposed_value'] == 'Named Translator'
+    assert changes['original_language']['proposed_value'] == 'kor'
+    assert not changes['authors']['accept']
+    assert changes['translator']['source']['records'][0]['pointer'] == '/contributors'
+    assert 'eng' in candidate_rows(report)[0]['name']
+    assert '96 pages' in candidate_rows(report)[0]['name']
+
+
+@pytest.mark.parametrize(
+    'bad', [None, 'wrong_work', 'changed_source', 'conflicting_years']
+)
+def test_original_year_can_reuse_only_matching_valid_search_evidence(
+    resolved_report, bad
+):
+    from nomad_plugin_cawpile.metadata.enrichment import retain_work_evidence
+
+    report = copy.deepcopy(resolved_report)
+    report['candidates'][0]['metadata']['first_publication_year'] = None
+    docs = [{'key': '/works/OL1W', 'first_publish_year': 1954}]
+    if bad == 'wrong_work':
+        docs[0]['key'] = '/works/OL2W'
+    if bad == 'conflicting_years':
+        docs.append({'key': '/works/OL1W', 'first_publish_year': 1955})
+    data = {'docs': docs}
+    source = {
+        'url': 'https://openlibrary.org/search.json',
+        'data': data,
+        'sha256': fingerprint(data),
+        'retrieved_at': '2026-12-22T09:00:00Z',
+    }
+    if bad == 'changed_source':
+        source['sha256'] = 'tampered'
+    updated = retain_work_evidence(report, {'sources': [source]})
+    changes = {c['field']: c for c in build_preview({}, updated)['changes']}
+    assert report['candidates'][0]['metadata']['first_publication_year'] is None
+    if bad is None:
+        assert changes['publication_year']['proposed_value'] == 1954
+        assert (
+            changes['publication_year']['source']['records'][0]['pointer']
+            == '/docs/0/first_publish_year'
+        )
+    else:
+        assert 'publication_year' not in changes
+
+
+def test_broader_action_is_a_distinct_explicit_request():
+    exact = BookLookupRequest(user_id='reader', title='Humna Acts')
+    broad = BookLookupRequest(user_id='reader', title='Humna Acts', search_mode='broad')
+    assert exact.fingerprint != broad.fingerprint
+    with pytest.raises(ValueError):
+        BookLookupRequest(
+            user_id='reader',
+            operation='resolve',
+            record_id='/works/OL1W',
+            search_mode='broad',
+        )

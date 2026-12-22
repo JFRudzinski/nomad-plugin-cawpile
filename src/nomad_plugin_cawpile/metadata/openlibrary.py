@@ -3,10 +3,12 @@
 import json
 import re
 from dataclasses import replace
+from urllib.parse import urlencode
 
 from nomad_plugin_cawpile.metadata.http import JsonClient, ProviderError
 from nomad_plugin_cawpile.metadata.isbn import canonical_isbn
 from nomad_plugin_cawpile.metadata.models import (
+    EDITION_CANDIDATE_LIMIT,
     MAX_LOOKUP_RESULTS,
     SEARCH_CANDIDATE_LIMIT,
     BookMetadata,
@@ -31,6 +33,9 @@ SEARCH_FIELDS = ','.join(
     )
 )
 MAX_AUTHORS = 5
+MAX_BROAD_QUERY_LENGTH = 3000
+MAX_TITLE_VARIANTS = 32
+MIN_WORDS_FOR_OMISSION = 3
 ID_PATTERN = re.compile(r'^/(works/OL[0-9]+W|books/OL[0-9]+M|authors/OL[0-9]+A)$')
 
 
@@ -96,11 +101,31 @@ def _author_references(record):
             refs.append(record_id)
     if len(refs) > MAX_AUTHORS:
         warnings.append('author_fetch_limit_reached')
+    if len(refs) > 1 and any(
+        isinstance(c, dict) and not c.get('role') for c in record.get('authors', [])
+    ):
+        warnings.append('author_roles_unverified')
     return tuple(refs), tuple(warnings)
 
 
-def _languages(record):
-    values = record.get('languages', [])
+def _named_credits(record, roles):
+    credits = record.get('contributors', [])
+    return (
+        _texts(
+            [
+                c.get('name')
+                for c in credits
+                if isinstance(c, dict)
+                and (_text(c.get('role')) or '').casefold() in roles
+            ]
+        )
+        if isinstance(credits, list)
+        else ()
+    )
+
+
+def _languages(record, field='languages'):
+    values = record.get(field, [])
     if not isinstance(values, list):
         return ()
     return tuple(
@@ -156,17 +181,13 @@ def _edition(record):
         record_id,
         BookMetadata(
             title=title,
-            translators=_texts(
-                [
-                    credit.get('name')
-                    for credit in record.get('contributors', [])
-                    if isinstance(credit, dict)
-                    and (_text(credit.get('role')) or '').casefold()
-                    in ('translator', 'translated by', 'translation')
-                ]
-            )
-            if isinstance(record.get('contributors'), list)
-            else (),
+            authors=_named_credits(record, ('author', 'writer')),
+            author_credit_record_id=record_id
+            if _named_credits(record, ('author', 'writer'))
+            else None,
+            translators=_named_credits(
+                record, ('translator', 'translated by', 'translation')
+            ),
             english_title=title if _languages(record) == ('eng',) else None,
             english_title_edition_id=record_id
             if _languages(record) == ('eng',)
@@ -178,6 +199,7 @@ def _edition(record):
             edition_publication_date=_text(record.get('publish_date')),
             edition_publication_year=_year(record.get('publish_date')),
             edition_languages=_languages(record),
+            original_languages=_languages(record, 'translated_from'),
             physical_format=_text(record.get('physical_format')),
             catalog_page_count=_positive_integer(record.get('number_of_pages')),
             source_subjects=_texts(record.get('subjects')),
@@ -199,6 +221,7 @@ def _work(record):
         BookMetadata(
             title=title,
             work_title=title,
+            original_languages=_languages(record, 'original_languages'),
             author_ids=author_ids,
             work_ids=(record_id,),
             first_publication_year=_year(record.get('first_publish_date')),
@@ -236,6 +259,9 @@ def _search_candidate(record):
     )
     return replace(
         candidate,
+        warnings=('author_roles_unverified',)
+        if len(_texts(record.get('author_name'))) > 1
+        else candidate.warnings,
         metadata=replace(
             candidate.metadata,
             authors=_texts(record.get('author_name')),
@@ -258,11 +284,57 @@ def _bounds(limit, offset=0, *, maximum=MAX_LOOKUP_RESULTS):
         raise ValueError('Offset must be a nonnegative integer.')
 
 
+def _broader_title_query(title):
+    # Open Library does not reliably forward Lucene fuzzy terms to translated
+    # edition titles. Use bounded, literal phrase variants for common typing
+    # errors, then rank returned complete titles locally.
+    title = ' '.join(title.split())
+    variants = [title]
+    seen = {title.casefold()}
+
+    def proposals():
+        for i in range(len(title) - 1):
+            if title[i : i + 2].isalpha():
+                yield title[:i] + title[i + 1] + title[i] + title[i + 2 :]
+        words = title.split()
+        if len(words) >= MIN_WORDS_FOR_OMISSION:
+            for i in range(len(words)):
+                yield ' '.join(words[:i] + words[i + 1 :])
+        for i, char in enumerate(title):
+            if char.isalpha():
+                yield title[:i] + title[i + 1 :]
+        for alphabet in ('aeiou', 'abcdefghijklmnopqrstuvwxyz'):
+            for i, char in enumerate(title):
+                if char.isalpha():
+                    for letter in alphabet:
+                        yield title[:i] + letter + title[i + 1 :]
+            for i in range(len(title) + 1):
+                for letter in alphabet:
+                    yield title[:i] + letter + title[i:]
+
+    for variant in proposals():
+        if variant.casefold() in seen:
+            continue
+        candidate = f'title:({" OR ".join(json.dumps(v, ensure_ascii=False) for v in [*variants, variant])})'
+        if (
+            len(urlencode({'q': candidate})) > MAX_BROAD_QUERY_LENGTH
+            or len(variants) >= MAX_TITLE_VARIANTS
+        ):
+            break
+        variants.append(variant)
+        seen.add(variant.casefold())
+    phrases = ' OR '.join(json.dumps(v, ensure_ascii=False) for v in variants)
+    words = ' '.join(json.dumps(w, ensure_ascii=False) for w in title.split())
+    return f'title:({phrases}) OR title:({words})'
+
+
 class OpenLibraryProvider:
     def __init__(self, client: JsonClient | None = None):
         self.client = client or JsonClient()
 
-    def search(self, query: LookupQuery, *, limit: int = 10) -> LookupResult:
+    def search(
+        self, query: LookupQuery, *, limit: int = 10, broad: bool = False
+    ) -> LookupResult:
         _bounds(limit, maximum=SEARCH_CANDIDATE_LIMIT)
         if query.isbn:
             result = self._resolve(f'/isbn/{query.isbn}.json')
@@ -270,15 +342,18 @@ class OpenLibraryProvider:
         # Existing author/language/publisher/year/medium are unverified hints.
         # Keep them out of the server query so they cannot suppress the right book.
         params = {'limit': limit, 'fields': SEARCH_FIELDS}
+        phrase = f'title:{json.dumps(query.title, ensure_ascii=False)}'
+        if broad:
+            phrase = _broader_title_query(query.title)
         source = self.client.get(
             '/search.json',
-            {'q': f'title:{json.dumps(query.title, ensure_ascii=False)}', **params},
+            {'q': phrase, **params},
         )
         if source is None or not isinstance(source.data.get('docs'), list):
             raise ProviderError(
                 'invalid_response', 'Open Library returned no search result list.'
             )
-        warnings = ['exact_title_only']
+        warnings = ['broader_title_search' if broad else 'exact_title_only']
         candidates, seen = [], set()
         for doc in source.data['docs'][:limit]:
             try:
@@ -287,7 +362,7 @@ class OpenLibraryProvider:
                 candidate = None
             if candidate is None:
                 warnings.append('malformed_candidate_omitted')
-            elif normalized_title(query.title) not in {
+            elif not broad and normalized_title(query.title) not in {
                 normalized_title(title)
                 for title in (
                     candidate.metadata.title,
@@ -310,7 +385,7 @@ class OpenLibraryProvider:
         return LookupResult(
             PROVIDER,
             tuple(candidates),
-            len(candidates) if complete else None,
+            total if broad else len(candidates) if complete else None,
             truncated=not complete,
             sources=(source,),
             query=query,
@@ -384,12 +459,23 @@ class OpenLibraryProvider:
                     metadata,
                     first_publication_year=work.metadata.first_publication_year,
                     work_title=work.metadata.title,
+                    original_languages=work.metadata.original_languages
+                    or metadata.original_languages,
                     source_subjects=metadata.source_subjects
                     or work.metadata.source_subjects,
                 )
             else:
                 warnings.append('linked_work_not_found')
-        names, author_sources, author_warnings = self._resolve_authors(author_ids)
+        if metadata.author_credit_record_id:
+            names, author_sources, author_warnings = metadata.authors, [], []
+            author_ids = ()
+            warnings = [
+                w
+                for w in warnings
+                if w not in ('author_roles_unverified', 'author_fetch_limit_reached')
+            ]
+        else:
+            names, author_sources, author_warnings = self._resolve_authors(author_ids)
         sources.extend(author_sources)
         warnings.extend(author_warnings)
         metadata = replace(metadata, authors=names, author_ids=author_ids)
@@ -442,7 +528,7 @@ class OpenLibraryProvider:
     def editions(
         self, work_id: str, *, limit: int = 10, offset: int = 0
     ) -> LookupResult:
-        _bounds(limit, offset)
+        _bounds(limit, offset, maximum=EDITION_CANDIDATE_LIMIT)
         if _record_id(work_id, 'works') != work_id:
             raise ValueError('Select a /works/OL…W identifier.')
         source = self.client.get(

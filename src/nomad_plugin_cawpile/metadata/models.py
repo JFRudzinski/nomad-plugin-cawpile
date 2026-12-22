@@ -11,6 +11,7 @@ from nomad_plugin_cawpile.metadata.isbn import canonical_isbn
 
 MAX_LOOKUP_RESULTS = 25
 SEARCH_CANDIDATE_LIMIT = 50
+EDITION_CANDIDATE_LIMIT = 100
 
 
 def normalized_title(value: str) -> str:
@@ -90,6 +91,7 @@ class BookMetadata:
     translators: tuple[str, ...] = ()
     alternate_titles: tuple[str, ...] = ()
     author_ids: tuple[str, ...] = ()
+    author_credit_record_id: str | None = None
     work_ids: tuple[str, ...] = ()
     suggested_edition_ids: tuple[str, ...] = ()
     isbns: tuple[str, ...] = ()
@@ -97,7 +99,9 @@ class BookMetadata:
     edition_publication_date: str | None = None
     edition_publication_year: int | None = None
     first_publication_year: int | None = None
+    first_publication_year_source_sha256: str | None = None
     edition_languages: tuple[str, ...] = ()
+    original_languages: tuple[str, ...] = ()
     physical_format: str | None = None
     catalog_page_count: int | None = None
     source_subjects: tuple[str, ...] = ()
@@ -142,7 +146,9 @@ class LookupResult:
 
 
 class MetadataProvider(Protocol):
-    def search(self, query: LookupQuery, *, limit: int = 10) -> LookupResult: ...
+    def search(
+        self, query: LookupQuery, *, limit: int = 10, broad: bool = False
+    ) -> LookupResult: ...
 
     def resolve(
         self, record_id: str, *, title_edition_id: str | None = None

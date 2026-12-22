@@ -13,10 +13,13 @@ FIELD_LABELS = {
     'authors': 'Authors',
     'publisher': 'Publisher',
     'isbn': 'ISBN',
-    'publication_year': 'Publication year of selected edition',
+    'publication_year': 'Original publication year',
+    'edition_publication_year': 'Publication year of selected edition',
     'first_publication_year': 'First publication year of work',
     'edition_language': 'Edition language (ISO code)',
     'catalog_page_count': 'Catalog page count',
+    'translator': 'Translator',
+    'original_language': 'Original language (ISO code)',
 }
 DERIVED_FIELDS = {'author_display', 'publication_year_term'}
 
@@ -68,15 +71,45 @@ def _origins(field, candidate, sources):
     record_id = candidate['record_id']
     metadata = candidate['metadata']
     if field == 'authors':
-        keys = set(metadata.get('author_ids', []))
+        credit_id = metadata.get('author_credit_record_id')
+        keys = {credit_id} if credit_id else set(metadata.get('author_ids', []))
         selected = [s for s in sources if s['data'].get('key') in keys]
-        pointer = '/name'
-    elif field in ('first_publication_year', 'work_title'):
+        pointer = '/contributors' if credit_id else '/name'
+    elif field in ('first_publication_year', 'publication_year', 'work_title'):
         keys = set(metadata.get('work_ids', []))
         selected = [s for s in sources if s['data'].get('key') in keys]
-        pointer = (
-            '/first_publish_date' if field == 'first_publication_year' else '/title'
-        )
+        if field != 'work_title' and metadata.get(
+            'first_publication_year_source_sha256'
+        ):
+            selected = []
+        pointer = '/title' if field == 'work_title' else '/first_publish_date'
+        if not selected and field != 'work_title':
+            for source in sources:
+                for index, doc in enumerate(source['data'].get('docs', [])):
+                    if doc.get('key') in keys and doc.get(
+                        'first_publish_year'
+                    ) == metadata.get('first_publication_year'):
+                        selected = [source]
+                        pointer = f'/docs/{index}/first_publish_year'
+                        break
+                if selected:
+                    break
+    elif field == 'original_language':
+        selected = [
+            s
+            for s in sources
+            if s['data'].get('key') in metadata.get('work_ids', [])
+            and s['data'].get('original_languages')
+        ]
+        pointer = '/original_languages'
+        if not selected:
+            selected = [
+                s
+                for s in sources
+                if s['data'].get('key') == record_id
+                and s['data'].get('translated_from')
+            ]
+            pointer = '/translated_from'
     else:
         source_id = (
             metadata.get('english_title_edition_id')
@@ -96,9 +129,10 @@ def _origins(field, candidate, sources):
             'english_title': '/title',
             'publisher': '/publishers',
             'isbn': '/isbn_13 or /isbn_10',
-            'publication_year': '/publish_date',
+            'edition_publication_year': '/publish_date',
             'catalog_page_count': '/number_of_pages',
             'edition_language': '/languages',
+            'translator': '/contributors',
         }[field]
     if not selected:
         raise ReviewError(f'The proposed {field} has no matching source record.')
@@ -116,6 +150,38 @@ def _origins(field, candidate, sources):
             for s in selected
         ],
     }
+
+
+def retain_work_evidence(report, book_report):
+    """Use a saved, matching work search for its first year if the work JSON lacks it."""
+    report = copy.deepcopy(report)
+    report['sources'] = list(report.get('sources', []))
+    if report.get('operation') != 'resolve' or not book_report:
+        return report
+    for candidate in report.get('candidates', []):
+        metadata = candidate['metadata']
+        if metadata.get('first_publication_year') is not None:
+            continue
+        keys = set(metadata.get('work_ids', []))
+        matches = [
+            (s, doc)
+            for s in book_report.get('sources', [])
+            if s.get('sha256') == fingerprint(s.get('data'))
+            for doc in s['data'].get('docs', [])
+            if doc.get('key') in keys
+            and type(doc.get('first_publish_year')) is int
+            and doc['first_publish_year'] > 0
+        ]
+        years = {doc['first_publish_year'] for _, doc in matches}
+        if len(years) == 1:
+            metadata['first_publication_year'] = years.pop()
+            metadata['first_publication_year_source_sha256'] = matches[0][0]['sha256']
+            known = {s['sha256'] for s in report.get('sources', [])}
+            for source, _ in matches:
+                if source['sha256'] not in known:
+                    report.setdefault('sources', []).append(copy.deepcopy(source))
+                    known.add(source['sha256'])
+    return report
 
 
 def build_preview(book: dict, report: dict) -> dict:
@@ -141,7 +207,9 @@ def build_preview(book: dict, report: dict) -> dict:
     ):
         values['authors'] = [{'name': name} for name in metadata['authors']]
     if metadata.get('first_publication_year') is not None:
-        values['first_publication_year'] = metadata['first_publication_year']
+        values['publication_year'] = metadata['first_publication_year']
+    if len(metadata.get('original_languages', [])) == 1:
+        values['original_language'] = metadata['original_languages'][0]
     if candidate['scope'] == 'edition':
         if metadata.get('publishers'):
             values['publisher'] = '; '.join(metadata['publishers'])
@@ -149,8 +217,10 @@ def build_preview(book: dict, report: dict) -> dict:
             values['isbn'] = metadata['isbns'][0]
         if len(metadata.get('edition_languages', [])) == 1:
             values['edition_language'] = metadata['edition_languages'][0]
+        if metadata.get('translators'):
+            values['translator'] = '; '.join(metadata['translators'])
         for field, key in (
-            ('publication_year', 'edition_publication_year'),
+            ('edition_publication_year', 'edition_publication_year'),
             ('catalog_page_count', 'catalog_page_count'),
         ):
             if metadata.get(key) is not None:
@@ -168,7 +238,8 @@ def build_preview(book: dict, report: dict) -> dict:
                 'proposed_value': copy.deepcopy(proposed),
                 'current_display': display(current),
                 'proposed_display': display(proposed),
-                'accept': current in (None, '', []),
+                'accept': current in (None, '', [])
+                and not (field == 'authors' and 'author_roles_unverified' in warnings),
                 'source': _origins(field, candidate, report['sources']),
             }
         )

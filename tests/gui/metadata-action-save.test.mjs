@@ -111,18 +111,18 @@ test('a second click cannot dispatch another action while the first is waiting',
 test('choosing a book saves its identity and requests navigation to its first loaded edition', async () => {
   const {data, raw, calls, archive, api} = fixture()
   archive.changeStack = []
-  data.metadata_lookup = {candidates: [{record_id: '/works/OL1W', kind: 'work', result_fingerprint: 'search-results', choose_book: true}]}
+  data.metadata_lookup = {book_candidates: [{record_id: '/works/OL1W', kind: 'work', result_fingerprint: 'search-results', choose_book: true}]}
   const edit = api.post
   api.post = async (url, body) => {
     if (url.endsWith('/edit')) return edit(url, body)
     calls.push({url, payload: body})
     return {data: {archive: {data: {metadata_lookup: {
       workflow_status: 'COMPLETED', request: {operation: 'editions', record_id: '/works/OL1W'},
-      candidates: [{record_id: '/books/OL1M'}],
+      edition_candidates: [{record_id: '/books/OL1M'}],
     }}}}}
   }
-  assert.deepEqual(await saveMetadataAction(api, archive, structuredClone), {navigation: 'data/metadata_lookup/candidates/0'})
-  assert.equal(data.metadata_lookup.candidates[0].choose_book, false)
+  assert.deepEqual(await saveMetadataAction(api, archive, structuredClone), {navigation: 'data/metadata_lookup/edition_candidates/0'})
+  assert.equal(data.metadata_lookup.book_candidates[0].choose_book, false)
   assert.deepEqual(raw.data.metadata_lookup.selection, {record_id: '/works/OL1W', scope: 'work', result_fingerprint: 'search-results', operation: 'editions'})
   assert.equal(raw.data.metadata_lookup.choose_candidate, true)
   assert.equal(calls[1].url, 'entries/entry/archive/query')
@@ -192,4 +192,15 @@ test('missing candidate identity and ambiguous nested actions cannot dispatch', 
   data.metadata_lookup = {candidates: [{choose_book: true, review_work: true, kind: 'work', record_id: '/works/OL1W', result_fingerprint: 'results'}]}
   await assert.rejects(saveMetadataAction(api, archive, structuredClone), /one metadata action/)
   assert.equal(calls.length, 0)
+})
+
+test('broader search saves the visible title and preserves unread book results', async () => {
+  const {data, raw, api, archive} = fixture()
+  archive.changeStack = []
+  raw.data.metadata_lookup.book_candidates = [{record_id: '/works/OL1W'}]
+  data.metadata_lookup = {find_broad_candidates: true}
+  await saveMetadataAction(api, archive, structuredClone)
+  assert.equal(raw.data.metadata_lookup.find_broad_candidates, true)
+  assert.equal(raw.data.metadata_lookup.query_title, data.book.title)
+  assert.equal(raw.data.metadata_lookup.book_candidates[0].record_id, '/works/OL1W')
 })

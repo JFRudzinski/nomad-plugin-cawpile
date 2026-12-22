@@ -11,6 +11,7 @@ from nomad_plugin_cawpile.metadata.enrichment import (
     ReviewError,
     apply_preview,
     build_preview,
+    retain_work_evidence,
 )
 from nomad_plugin_cawpile.metadata.models import LookupQuery, fingerprint
 
@@ -18,6 +19,10 @@ COMMANDS = (
     'open_options',
     'choose_candidate',
     'find_candidates',
+    'find_broad_candidates',
+    'load_edition_page',
+    'next_editions',
+    'previous_editions',
     'show_editions',
     'review_candidate',
     'load_results',
@@ -79,6 +84,9 @@ def candidate_rows(report):
             )
             if translators:
                 name += f' — {translators}'
+            name += f' — {", ".join(metadata.get("edition_languages", [])) or "Language not listed"}'
+            pages = metadata.get('catalog_page_count')
+            name += f' — {pages} pages' if pages else ' — Pages not listed'
             subtype = 'BookEditionCandidate'
         rows.append(
             {
@@ -106,7 +114,13 @@ def candidate_rows(report):
                 'catalog_page_count': metadata.get('catalog_page_count'),
                 'language': ', '.join(metadata.get('edition_languages', [])),
                 'format': metadata.get('physical_format'),
-                'warnings': ', '.join(candidate.get('warnings', [])),
+                'original_language': ', '.join(metadata.get('original_languages', [])),
+                'warnings': '; '.join(
+                    'Catalogue credits may mix authors and translators; verify names before applying.'
+                    if warning == 'author_roles_unverified'
+                    else warning.replace('_', ' ')
+                    for warning in candidate.get('warnings', [])
+                ),
             }
         )
     counts = Counter(row['name'] for row in rows)
@@ -174,9 +188,12 @@ def _checked_preview(state):
     return preview
 
 
-def _current_results(document):
+def _current_results(document, report=None):
     state = document['data']['metadata_lookup']
-    if state.get('lookup_query_fingerprint') != entry_query(document).fingerprint:
+    expected = (report or {}).get('query_fingerprint') or state.get(
+        'lookup_query_fingerprint'
+    )
+    if expected != entry_query(document).fingerprint:
         raise ReviewError(
             'Search inputs changed. Find candidates again before using these results.'
         )
@@ -195,7 +212,12 @@ def _start(document, command, gateway):
             )
     query = entry_query(document)
     operation, record_id, title_edition_id = 'search', None, None
-    if command != 'find_candidates':
+    if command == 'load_edition_page':
+        record_id, operation = state.get('edition_work_id'), 'editions'
+        if not record_id:
+            raise ReviewError('Choose a book before browsing its editions.')
+        _current_results(document, state.get('edition_result'))
+    elif command not in ('find_candidates', 'find_broad_candidates'):
         _current_results(document)
         if not state.get('result') and state.get('workflow_id'):
             position = state.get('selected_candidate', 1)
@@ -223,6 +245,7 @@ def _start(document, command, gateway):
         upload_id=gateway.upload_id,
         entry_id=gateway.entry_id,
         operation=operation,
+        search_mode='broad' if command == 'find_broad_candidates' else 'exact',
         record_id=record_id,
         title_edition_id=title_edition_id,
         **{name: getattr(query, name) for name in QUERY_FIELDS},
@@ -272,12 +295,34 @@ def _load(document, gateway):
         )
         return
     state.update(
-        result=report,
+        result=retain_work_evidence(report, state.get('book_result')),
         candidates=candidate_rows(report),
         selected_candidate=1,
         preview=None,
         changes=[],
     )
+    operation = report.get('operation')
+    if operation == 'search':
+        state.update(
+            book_result=report,
+            book_candidates=[r for r in candidate_rows(report) if r['kind'] == 'work'],
+            edition_result=None,
+            edition_candidates=[],
+            edition_summary=None,
+        )
+        if any(c['scope'] == 'edition' for c in report.get('candidates', [])):
+            state.update(
+                edition_result=report, edition_candidates=candidate_rows(report)
+            )
+    elif operation == 'editions':
+        options = state.get('more_options', state)
+        page = options.get('edition_page') or 1
+        total = report.get('total')
+        state.update(
+            edition_result=report,
+            edition_candidates=candidate_rows(report),
+            edition_summary=f'Edition page {page}: {len(report.get("candidates", []))} displayed, {total if total is not None else "unknown"} in the catalogue. Use Next edition page for more.',
+        )
     if report.get('operation') == 'resolve' and report.get('candidates'):
         _show_preview(document)
     else:
@@ -287,6 +332,10 @@ def _load(document, gateway):
         state['message'] = f'{count} {description} displayed' + (
             f' of {total}.' if total is not None else '.'
         )
+        if 'broader_title_search' in report.get('warnings', []):
+            state['message'] += (
+                ' Broader title search: closest matches are ranked first; check the title and author.'
+            )
         if 'title_search_window_limited' in report.get('warnings', []):
             state['message'] += (
                 ' More catalogue records exist; additional exact title matches may be outside the search window.'
@@ -298,48 +347,79 @@ def _load(document, gateway):
         )
 
 
+def _choose_candidate(document, gateway):
+    state = document['data']['metadata_lookup']
+    selection = state.get('selection') or {}
+    slot = 'book_result' if selection.get('scope') == 'work' else 'edition_result'
+    result = state.get(slot) or state.get('result') or {}
+    _current_results(document, result)
+    if selection.get('result_fingerprint') != fingerprint(
+        {k: v for k, v in result.items() if k != 'm_def'}
+    ):
+        raise ReviewError(
+            'These candidates changed. Reopen the current candidate before choosing it.'
+        )
+    matches = [
+        (index, candidate)
+        for index, candidate in enumerate(result.get('candidates', []), 1)
+        if candidate['record_id'] == selection.get('record_id')
+        and candidate['scope'] == selection.get('scope')
+    ]
+    if len(matches) != 1:
+        raise ReviewError(
+            'This candidate is no longer available. Find candidates again.'
+        )
+    position, candidate = matches[0]
+    state['result'] = result
+    state['selected_candidate'] = position
+    operation = selection.get('operation')
+    if operation not in ('editions', 'resolve') or (
+        operation == 'editions' and candidate['scope'] != 'work'
+    ):
+        raise ReviewError(
+            'Choose a book to see its editions, or choose an edition to review it.'
+        )
+    if operation == 'editions':
+        state.setdefault('more_options', _legacy_options(state))['edition_page'] = 1
+    _start(
+        document,
+        'show_editions' if operation == 'editions' else 'review_candidate',
+        gateway,
+    )
+
+
+def _edition_page(document, command, gateway):
+    state = document['data']['metadata_lookup']
+    options = state.setdefault('more_options', _legacy_options(state))
+    page = options.get('edition_page') or 1
+    if type(page) is not int or page < 1:
+        raise ReviewError('Edition page must be a positive whole number.')
+    if command == 'next_editions':
+        total = (state.get('edition_result') or {}).get('total')
+        if total is not None and page * (options.get('result_limit') or 10) >= total:
+            raise ReviewError('You are on the last edition page.')
+        page += 1
+    elif command == 'previous_editions':
+        page = max(1, page - 1)
+    options['edition_page'] = page
+    _start(document, 'load_edition_page', gateway)
+
+
 def _perform(document, command, gateway):
     state = document['data']['metadata_lookup']
     if command == 'open_options':
         state.setdefault('more_options', _legacy_options(state))
         state['message'] = 'Additional search options are ready.'
     elif command == 'choose_candidate':
-        _current_results(document)
-        selection = state.get('selection') or {}
-        result = state.get('result') or {}
-        if selection.get('result_fingerprint') != fingerprint(
-            {k: v for k, v in result.items() if k != 'm_def'}
-        ):
-            raise ReviewError(
-                'These candidates changed. Reopen the current candidate before choosing it.'
-            )
-        matches = [
-            (index, candidate)
-            for index, candidate in enumerate(result.get('candidates', []), 1)
-            if candidate['record_id'] == selection.get('record_id')
-            and candidate['scope'] == selection.get('scope')
-        ]
-        if len(matches) != 1:
-            raise ReviewError(
-                'This candidate is no longer available. Find candidates again.'
-            )
-        position, candidate = matches[0]
-        state['selected_candidate'] = position
-        operation = selection.get('operation')
-        if operation not in ('editions', 'resolve') or (
-            operation == 'editions' and candidate['scope'] != 'work'
-        ):
-            raise ReviewError(
-                'Choose a book to see its editions, or choose an edition to review it.'
-            )
-        if operation == 'editions':
-            state.setdefault('more_options', _legacy_options(state))['edition_page'] = 1
-        _start(
-            document,
-            'show_editions' if operation == 'editions' else 'review_candidate',
-            gateway,
-        )
-    elif command in ('find_candidates', 'show_editions', 'review_candidate'):
+        _choose_candidate(document, gateway)
+    elif command in ('next_editions', 'previous_editions', 'load_edition_page'):
+        _edition_page(document, command, gateway)
+    elif command in (
+        'find_candidates',
+        'find_broad_candidates',
+        'show_editions',
+        'review_candidate',
+    ):
         _start(document, command, gateway)
     elif command == 'load_results':
         _load(document, gateway)
@@ -403,6 +483,10 @@ def run_command(
     if commands[0] in (
         'choose_candidate',
         'find_candidates',
+        'find_broad_candidates',
+        'next_editions',
+        'previous_editions',
+        'load_edition_page',
         'show_editions',
         'review_candidate',
     ) and (
@@ -527,7 +611,7 @@ def normalize_lookup(section, archive, logger):
 
 def replace_lookup_state(section, state):
     # NOMAD's update method appends repeated subsections even for an empty list.
-    for name in ('candidates', 'changes'):
+    for name in ('candidates', 'book_candidates', 'edition_candidates', 'changes'):
         definition = section.m_def.all_sub_sections[name]
         for index in reversed(range(len(getattr(section, name)))):
             section.m_remove_sub_section(definition, index)

@@ -37,7 +37,9 @@ def execute_lookup(request: BookLookupRequest, service: BookLookupService) -> di
     query = request.query()
     try:
         if request.operation == 'search':
-            result = service.lookup(query, limit=request.limit)
+            result = service.lookup(
+                query, limit=request.limit, broad=request.search_mode == 'broad'
+            )
         elif request.operation == 'editions':
             result = service.editions(
                 request.record_id,

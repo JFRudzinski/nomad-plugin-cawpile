@@ -7,6 +7,7 @@ from dataclasses import replace
 from difflib import SequenceMatcher
 
 from nomad_plugin_cawpile.metadata.models import (
+    EDITION_CANDIDATE_LIMIT,
     MAX_LOOKUP_RESULTS,
     SEARCH_CANDIDATE_LIMIT,
     BookMetadata,
@@ -263,7 +264,9 @@ class BookLookupService:
     def __init__(self, provider: MetadataProvider):
         self.provider = provider
 
-    def lookup(self, query: LookupQuery, *, limit: int = 10) -> LookupResult:
+    def lookup(
+        self, query: LookupQuery, *, limit: int = 10, broad: bool = False
+    ) -> LookupResult:
         if type(limit) is not int or not 1 <= limit <= MAX_LOOKUP_RESULTS:
             raise ValueError(
                 f'Limit must be an integer from 1 to {MAX_LOOKUP_RESULTS}.'
@@ -271,7 +274,9 @@ class BookLookupService:
         result = rank_candidates(
             query,
             self.provider.search(
-                query, limit=limit if query.isbn else SEARCH_CANDIDATE_LIMIT
+                query,
+                limit=limit if query.isbn else SEARCH_CANDIDATE_LIMIT,
+                broad=broad,
             ),
         )
         return replace(
@@ -298,5 +303,26 @@ class BookLookupService:
         offset: int = 0,
         query: LookupQuery | None = None,
     ) -> LookupResult:
-        result = self.provider.editions(work_id, limit=limit, offset=offset)
-        return rank_candidates(query, result) if query else result
+        if (
+            type(limit) is not int
+            or not 1 <= limit <= MAX_LOOKUP_RESULTS
+            or type(offset) is not int
+            or offset < 0
+        ):
+            raise ValueError(
+                'Choose a page size from 1 to 25 and a nonnegative offset.'
+            )
+        window = (EDITION_CANDIDATE_LIMIT // limit) * limit
+        start = (offset // window) * window
+        result = self.provider.editions(work_id, limit=window, offset=start)
+        result = rank_candidates(query, result) if query else result
+        page = result.candidates[offset - start : offset - start + limit]
+        warnings = result.warnings
+        if result.total is None or result.total > start + window:
+            warnings += ('edition_ranking_window_limited',)
+        return replace(
+            result,
+            candidates=page,
+            truncated=result.total is None or result.total > offset + len(page),
+            warnings=warnings,
+        )

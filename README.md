@@ -99,16 +99,24 @@ saving/processing to finish before the next action. Other form edits use **Save*
    Search checks up to 50 catalogue candidates before ranking the shortlist
    (10 by default, up to 25). It reports when further matches may exist outside
    that window. Hints rerank matching books without excluding them at the provider.
+   If this misses the book, **Broader title search** tries bounded common spelling
+   variants and relaxed title matching, then orders candidates by title and hint
+   relevance. It can return near matches; always check the selected title.
 2. Open a book candidate, labelled by **author — first publication year**, and
    click **Choose this book**. Its editions load automatically and the first
-   edition opens. The archive tree lets you move between editions. To review
-   work metadata without identifying an edition, use **Review without choosing
-   an edition** instead.
-3. Editions are labelled by **publisher — year — translator**, where those
+   edition opens. **Book candidates** remain available while you browse
+   **Edition candidates**, so you can return and choose another book. A new search
+   replaces the book results. If you cannot identify your edition, choose
+   **Continue without an edition** to review work details while leaving edition
+   fields unchanged.
+3. Editions are labelled by **publisher — year — translator — language — pages**, where those
    credits are available. Language, format, page count, ISBN, and other
    distinguishing fields appear first. Repeated summaries include a catalogue
    identifier to distinguish them. Click **Choose this edition** to load its
    proposals and return to the review controls.
+   Use **Next edition page** or **Previous edition page** to browse the rest.
+   Up to 100 editions are ranked together before paging (a page-aligned window
+   for other page sizes); larger catalogues are ranked within each window.
 4. Review the current/proposed values and **Apply this change** checkboxes.
    Empty fields are checked initially; replacements of populated fields are not.
    Click **Apply checked changes** to accept the checked changes.
@@ -126,6 +134,19 @@ verifies it. The canonical work title is not assumed to be the original.
 Translator labels use explicit named translator credits in Open Library's
 [edition contributors](https://github.com/internetarchive/openlibrary/blob/master/openlibrary/templates/type/edition/view.html);
 missing credits are left unknown.
+Some work records list translators as unqualified authors. Such credits carry a
+warning, and their author proposal is unchecked even when the author field is empty.
+Explicit edition author credits take precedence over ambiguous work credits.
+
+**Original publication year** (`book.publication_year`) comes from the work's
+first-publication date or its saved matching search record, never an edition date.
+**Edition publication year** is separate. An unavailable original year stays
+unknown. Existing stored years are preserved until explicitly reviewed; the old
+`first_publication_year` field remains readable for compatibility but is hidden.
+Original language is proposed only from explicit `original_languages` or
+`translated_from` metadata. The complete source snapshots also retain subjects,
+physical format, and other catalogue fields. Subjects do not identify the user's
+genre, and physical binding does not identify literary form or the medium read.
 
 If book metadata changes after previewing, **Refresh saved preview** rebuilds the
 proposals from the saved source. Changing search inputs requires a new lookup.
@@ -158,6 +179,7 @@ A title alone is sufficient:
 
 ```sh
 cawpile-books search --title 'The Midnight Library' --limit 5
+cawpile-books search --title 'The Midnigth Library' --broad --limit 5
 ```
 
 Optional `--author`, `--publisher`, `--language`, `--year`, and `--medium` hints

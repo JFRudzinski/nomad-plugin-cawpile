@@ -15,6 +15,7 @@ class BookLookupRequest(BaseModel):
     upload_id: str | None = None
     entry_id: str | None = None
     operation: Literal['search', 'editions', 'resolve'] = 'search'
+    search_mode: Literal['exact', 'broad'] = 'exact'
     title: str | None = Field(default=None, max_length=1000)
     author: str | None = Field(default=None, max_length=500)
     isbn: str | None = Field(default=None, max_length=100)
@@ -31,6 +32,8 @@ class BookLookupRequest(BaseModel):
 
     @model_validator(mode='after')
     def validate_request(self):
+        if self.search_mode != 'exact' and self.operation != 'search':
+            raise ValueError('Broader title matching applies only to book searches.')
         if self.title_edition_id and (
             self.operation != 'resolve'
             or not (self.record_id or '').startswith('/works/')
@@ -61,6 +64,7 @@ class BookLookupRequest(BaseModel):
         query = self.query()
         return {
             'operation': self.operation,
+            'search_mode': self.search_mode,
             'record_id': self.record_id,
             'title_edition_id': self.title_edition_id,
             'limit': self.limit,

@@ -73,7 +73,15 @@ class BookAuthor(ArchiveSection):
 class BookDetails(ArchiveSection):
     m_def = Section(
         label='Book metadata',
-        a_display={'visible': {'exclude': ['author_display', 'publication_year_term']}},
+        a_display={
+            'visible': {
+                'exclude': [
+                    'author_display',
+                    'publication_year_term',
+                    'first_publication_year',
+                ]
+            }
+        },
     )
 
     title = Quantity(type=str, a_eln={'component': 'StringEditQuantity'})
@@ -101,7 +109,15 @@ class BookDetails(ArchiveSection):
         a_eln={'component': 'StringEditQuantity'},
     )
     publication_year = Quantity(
-        type=int, a_eln={'component': 'NumberEditQuantity', 'minValue': 1}
+        type=int,
+        label='Original publication year',
+        description='First publication year of the work, rather than the year of a translation or reprint. Existing values change only through explicit review.',
+        a_eln={'component': 'NumberEditQuantity', 'minValue': 1},
+    )
+    edition_publication_year = Quantity(
+        type=int,
+        label='Edition publication year',
+        a_eln={'component': 'NumberEditQuantity', 'minValue': 1},
     )
     publication_year_term = Quantity(
         type=str, description='Publication year as an exact dashboard term.'
@@ -132,7 +148,11 @@ class BookDetails(ArchiveSection):
         type=MEnum("Children's", 'Middle Grade', 'Young adult', 'New adult', 'Adult'),
         a_eln={'component': 'EnumEditQuantity'},
     )
-    original_language = Quantity(type=str, a_eln={'component': 'StringEditQuantity'})
+    original_language = Quantity(
+        type=str,
+        description='Original language as entered, or a catalogue ISO code when explicitly supplied. Never inferred from the edition language.',
+        a_eln={'component': 'StringEditQuantity'},
+    )
     edition_language = Quantity(
         type=str,
         label='Edition language (ISO code)',
@@ -437,6 +457,7 @@ class BookLookupCandidate(ArchiveSection):
     catalog_page_count = Quantity(type=int, label='Catalogue page count')
     language = Quantity(type=str, label='Edition language')
     format = Quantity(type=str)
+    original_language = Quantity(type=str, label='Original language (ISO code)')
     warnings = Quantity(type=str)
 
 
@@ -481,8 +502,13 @@ class BookWorkCandidate(BookLookupCandidate):
         'Choose this book', 'Load the editions of this book and open the first edition.'
     )
     review_work = _lookup_button(
-        'Review without choosing an edition',
-        'Review work metadata only, without an edition-specific ISBN or publisher.',
+        'Continue without an edition',
+        'Use this when you cannot identify the edition you read. Review the book’s title, author, original publication year, and explicit original language. ISBN, publisher, translator, page count, and edition year remain unchanged.',
+    )
+    authors = Quantity(
+        type=str,
+        label='Catalogue author/contributor names',
+        description='Some catalogue work records mix authors and translators. Check ambiguous credits against the edition.',
     )
 
 
@@ -511,6 +537,7 @@ class BookEditionCandidate(BookLookupCandidate):
                 'kind',
                 'source_url',
                 'record_id',
+                'original_language',
             ],
         },
     )
@@ -623,6 +650,10 @@ class BookMetadataLookup(ArchiveSection):
                     'history',
                     'edition_work_id',
                     'accepted_sources',
+                    'book_result',
+                    'edition_result',
+                    'candidates',
+                    'load_edition_page',
                 ]
             }
         },
@@ -676,6 +707,10 @@ class BookMetadataLookup(ArchiveSection):
     find_candidates = _lookup_button(
         'Find book candidates', 'Start an explicit Open Library title or ISBN lookup.'
     )
+    find_broad_candidates = _lookup_button(
+        'Broader title search',
+        'Try spelling variants and relaxed title matching when the exact title search misses your book. Results are ordered by relevance and require selection.',
+    )
     workflow_status = Quantity(type=str, label='Lookup status')
     workflow_id = Quantity(type=str, label='NOMAD action identifier')
     message = Quantity(type=str, label='Metadata lookup message')
@@ -684,6 +719,24 @@ class BookMetadataLookup(ArchiveSection):
         'Recover a slow or interrupted lookup; results normally load automatically within 25 seconds. Does not query Open Library.',
     )
     candidates = SubSection(section_def=BookLookupCandidate, repeats=True)
+    book_candidates = SubSection(
+        section_def=BookWorkCandidate, repeats=True, label='Book candidates'
+    )
+    edition_candidates = SubSection(
+        section_def=BookEditionCandidate, repeats=True, label='Edition candidates'
+    )
+    edition_summary = Quantity(type=str, label='Edition results')
+    previous_editions = _lookup_button(
+        'Previous edition page',
+        'Load the preceding page while preserving book candidates.',
+    )
+    next_editions = _lookup_button(
+        'Next edition page',
+        'Load more editions of the chosen book while preserving book candidates.',
+    )
+    load_edition_page = _lookup_button(
+        'Load edition page', 'Load the requested edition page.'
+    )
     more_options = SubSection(
         section_def=BookLookupOptions, label='More search options'
     )
@@ -727,6 +780,8 @@ class BookMetadataLookup(ArchiveSection):
     request_fingerprint = Quantity(type=str)
     lookup_query_fingerprint = Quantity(type=str)
     result = Quantity(type=JSON)
+    book_result = Quantity(type=JSON)
+    edition_result = Quantity(type=JSON)
     preview = Quantity(type=JSON)
     history = Quantity(type=JSON, shape=['*'])
     accepted_sources = Quantity(type=JSON)

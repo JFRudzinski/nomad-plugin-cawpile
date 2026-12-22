@@ -679,3 +679,71 @@ def test_derivative_title_is_visible_and_flagged(title, requested, flagged):
     )
     candidate = assess_candidate(LookupQuery(title=requested), candidate)
     assert ('possible_summary_or_study_guide' in candidate.warnings) == flagged
+
+
+def test_broader_search_is_explicit_bounded_and_ranks_complete_titles(client_factory):
+    docs = [
+        {'key': '/works/OL2W', 'title': 'Acts and other matters'},
+        {
+            'key': '/works/OL1W',
+            'title': '소년이 온다',
+            'editions': {
+                'docs': [
+                    {'key': '/books/OL1M', 'title': 'Human Acts', 'language': ['eng']}
+                ]
+            },
+        },
+    ]
+    client, transport, _ = client_factory([{'docs': docs, 'numFound': 2}])
+    result = BookLookupService(OpenLibraryProvider(client)).lookup(
+        LookupQuery(title='Humna Acts'), broad=True
+    )
+    assert result.candidates[0].record_id == '/works/OL1W'
+    assert 'broader_title_search' in result.warnings
+    query = parse_qs(urlsplit(transport.calls[0][0]).query)['q'][0]
+    assert '"Human Acts"' in query and '"Humna Acts"' in query
+    assert len(transport.calls[0][0]) < 4000
+    assert len(transport.calls) == 1
+
+
+def test_editions_are_ranked_before_paging_and_preserve_every_record(
+    edition, client_factory
+):
+    entries = [
+        dict(edition, key=f'/books/OL{i}M', title='Another translation')
+        for i in range(1, 14)
+    ]
+    entries[-1]['title'] = 'A shared title'
+    source = {'entries': entries, 'size': 13}
+    client, transport, _ = client_factory([source])
+    service = BookLookupService(OpenLibraryProvider(client))
+    query = LookupQuery(title='A shared title')
+    first = service.editions('/works/OL1W', query=query)
+    second = service.editions('/works/OL1W', query=query, offset=10)
+    assert first.candidates[0].record_id == '/books/OL13M'
+    assert len(first.candidates) == 10 and len(second.candidates) == 3
+    assert len({c.record_id for c in (*first.candidates, *second.candidates)}) == 13
+    assert len(transport.calls) == 1  # Cached, same globally ranked window.
+    assert not second.truncated
+
+
+def test_edition_named_roles_and_explicit_original_language(
+    edition, work, client_factory
+):
+    edition.update(
+        contributors=[
+            {'role': 'Author', 'name': 'Right Author'},
+            {'role': 'Translator', 'name': 'A Translator'},
+            {'role': 'Editor', 'name': 'An Editor'},
+        ],
+        translated_from=[{'key': '/languages/kor'}],
+    )
+    work['authors'].append({'author': {'key': '/authors/OL2A'}})
+    client, transport, _ = client_factory([edition, work])
+    candidate = OpenLibraryProvider(client).resolve('/books/OL1M').candidates[0]
+    assert candidate.metadata.authors == ('Right Author',)
+    assert candidate.metadata.translators == ('A Translator',)
+    assert candidate.metadata.original_languages == ('kor',)
+    assert candidate.metadata.author_credit_record_id == '/books/OL1M'
+    assert 'author_roles_unverified' not in candidate.warnings
+    assert len(transport.calls) == 2
