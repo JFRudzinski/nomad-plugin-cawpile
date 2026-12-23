@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 
 from nomad_plugin_cawpile.actions import ACTION_ID
 from nomad_plugin_cawpile.actions.models import BookLookupRequest
+from nomad_plugin_cawpile.metadata.classification import apply_classification
 from nomad_plugin_cawpile.metadata.enrichment import (
     ReviewError,
     retain_work_evidence,
@@ -37,6 +38,7 @@ COMMANDS = (
     'apply_changes',
     'confirm_replacement',
     'cancel_replacement',
+    'apply_classification',
 )
 QUERY_FIELDS = (
     'title',
@@ -461,6 +463,8 @@ def _perform(document, command, gateway):
         _load(document, gateway)
     elif command in ('confirm_replacement', 'cancel_replacement'):
         _finish_replacement(document, command, gateway)
+    elif command == 'apply_classification':
+        apply_classification(document)
     else:
         state.update(
             preview=None,
@@ -509,6 +513,8 @@ def run_command(
         performed = True
     except Exception as error:
         state['message'] = f'Metadata operation failed: {error}'
+        if commands == ['apply_classification']:
+            state['classification_message'] = str(error)
     store.save(claimed, document)
     if commands[0] in (
         'choose_candidate',
@@ -645,6 +651,7 @@ def normalize_lookup(section, archive, logger):
                 'page_count_origin',
                 'selected_edition_pages',
                 'catalogue_pages_cleared',
+                'series_or_standalone',
             )
         ):
             from nomad_plugin_cawpile.schema_packages.schema_package import (

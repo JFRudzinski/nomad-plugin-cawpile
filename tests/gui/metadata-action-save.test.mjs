@@ -74,6 +74,20 @@ test('other schemas and entries without a metadata command keep native behavior'
   assert.deepEqual(calls, [])
 })
 
+test('using a Book suggestion submits its identity and leaves unrelated drafts unsaved', async () => {
+  const {data, calls, archive, api} = fixture()
+  data.metadata_lookup.find_candidates = false
+  data.book.series_suggestions = [{suggestion_id: 'a-current-suggestion', use_suggestion: true}]
+  archive.changeStack = [{path: 'data/reading/hours_listened', action: 'upsert', new_value: 7}]
+  await saveMetadataAction(api, archive, structuredClone)
+  assert.deepEqual(calls[0].payload.changes.map(({path, new_value}) => [path, new_value]), [
+    ['data/metadata_lookup/classification_choice', 'a-current-suggestion'],
+    ['data/metadata_lookup/apply_classification', true],
+  ])
+  assert.equal(archive.changeStack[0].new_value, 7)
+  assert.equal(data.book.series_suggestions[0].use_suggestion, false)
+})
+
 test('ambiguous commands and failed saves do not report success', async () => {
   const {data, calls, archive, api} = fixture()
   data.metadata_lookup.apply_changes = true

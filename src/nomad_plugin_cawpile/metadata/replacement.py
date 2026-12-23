@@ -223,6 +223,7 @@ def apply_replacement(document, plan):
             }
         )
     data['book'] = updated
+    receipt = state.get('fill_receipt') or state['workflow_id']
     state.update(
         history=history,
         accepted_sources=sources,
@@ -230,7 +231,20 @@ def apply_replacement(document, plan):
         catalogue_work=plan['work'],
         replacement=None,
         retained_metadata=plan['retained'],
-        filled_receipt=state.get('fill_receipt') or state['workflow_id'],
+        filled_receipt=receipt,
         filled_workflow_id=state['workflow_id'],
+        classification_context={
+            'receipt': receipt,
+            'sources': list(
+                dict.fromkeys(source['sha256'] for source in report['sources'])
+            ),
+            'work': plan['work']['record_id'] if plan['work'] else None,
+            'edition': candidate['record_id']
+            if candidate['scope'] == 'edition'
+            else None,
+        }
+        if candidate['provider'] == 'openlibrary'
+        else None,
+        classification_message=None,
         message='Book metadata loaded. You can edit the fields in Book.',
     )

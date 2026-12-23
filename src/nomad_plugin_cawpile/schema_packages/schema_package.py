@@ -66,6 +66,29 @@ class BookAuthor(ArchiveSection):
     )
 
 
+def _lookup_button(label, description):
+    return Quantity(
+        type=bool,
+        description=description,
+        a_eln={'component': 'ActionEditQuantity', 'label': label},
+    )
+
+
+class BookClassificationSuggestion(ArchiveSection):
+    m_def = Section(
+        label='Catalogue suggestion',
+        label_quantity='name',
+        a_display={'visible': {'exclude': ['suggestion_id']}},
+    )
+    name = Quantity(type=str)
+    evidence = Quantity(type=str, label='Open Library evidence')
+    suggestion_id = Quantity(type=str)
+    use_suggestion = _lookup_button(
+        'Use this suggestion',
+        'Fill the suggested classification if its fields are blank. Saved values can be edited directly.',
+    )
+
+
 class BookDetails(ArchiveSection):
     m_def = Section(
         label='Book metadata',
@@ -82,6 +105,7 @@ class BookDetails(ArchiveSection):
 
     title = Quantity(type=str, a_eln={'component': 'StringEditQuantity'})
     catalogue_notice = Quantity(type=str, label='Check retained fields')
+    classification_notice = Quantity(type=str, label='Catalogue suggestion status')
     english_title = Quantity(
         type=str,
         description='English title verified from an English-language edition, when available.',
@@ -140,6 +164,26 @@ class BookDetails(ArchiveSection):
     main_genre = Quantity(type=str, a_eln={'component': 'StringEditQuantity'})
     subgenre = Quantity(
         type=str, label='Notable subgenre', a_eln={'component': 'StringEditQuantity'}
+    )
+    series_name = Quantity(type=str, a_eln={'component': 'StringEditQuantity'})
+    series_position = Quantity(
+        type=str,
+        label='Position in series',
+        description='A book number or range within the series, such as 0.5 or 1–3.',
+        a_eln={'component': 'StringEditQuantity'},
+    )
+    genre_suggestions = SubSection(
+        section_def=BookClassificationSuggestion,
+        repeats=True,
+        label='Suggested main genres',
+    )
+    subgenre_suggestions = SubSection(
+        section_def=BookClassificationSuggestion,
+        repeats=True,
+        label='Suggested subgenres',
+    )
+    series_suggestions = SubSection(
+        section_def=BookClassificationSuggestion, repeats=True, label='Suggested series'
     )
     age_category = Quantity(
         type=MEnum("Children's", 'Middle Grade', 'Young adult', 'New adult', 'Adult'),
@@ -449,14 +493,6 @@ class ReadingTracking(ArchiveSection):
     author_nationality = Quantity(type=str, a_eln={'component': 'StringEditQuantity'})
 
 
-def _lookup_button(label, description):
-    return Quantity(
-        type=bool,
-        description=description,
-        a_eln={'component': 'ActionEditQuantity', 'label': label},
-    )
-
-
 class BookLookupCandidate(ArchiveSection):
     m_def = Section(label='Book candidate', label_quantity='name')
     name = Quantity(type=str)
@@ -691,6 +727,10 @@ class BookMetadataLookup(ArchiveSection):
                     'cancel_replacement',
                     'cancelled_receipt',
                     'retained_metadata',
+                    'classification_context',
+                    'classification_choice',
+                    'apply_classification',
+                    'classification_message',
                 ]
             }
         },
@@ -823,6 +863,10 @@ class BookMetadataLookup(ArchiveSection):
     cancel_replacement = Quantity(type=bool)
     cancelled_receipt = Quantity(type=str)
     retained_metadata = Quantity(type=JSON, shape=['*'])
+    classification_context = Quantity(type=JSON)
+    classification_choice = Quantity(type=str)
+    apply_classification = Quantity(type=bool)
+    classification_message = Quantity(type=str)
     edition_work_id = Quantity(type=str)
     request = Quantity(type=JSON)
     request_fingerprint = Quantity(type=str)
@@ -878,6 +922,36 @@ class BookReading(EntryData):
             self.book.catalogue_notice = (
                 'Your values were kept for: ' + '; '.join(lines) if lines else None
             )
+            self.book.classification_notice = lookup.classification_message
+            if lookup.classification_context:
+                from nomad_plugin_cawpile.metadata.classification import (
+                    classification_options,
+                )
+
+                options = classification_options(
+                    {
+                        'classification_context': lookup.classification_context,
+                        'accepted_sources': lookup.accepted_sources,
+                    }
+                )
+                for field, attr in (
+                    ('main_genre', 'genre_suggestions'),
+                    ('subgenre', 'subgenre_suggestions'),
+                    ('series_name', 'series_suggestions'),
+                ):
+                    setattr(
+                        self.book,
+                        attr,
+                        [
+                            BookClassificationSuggestion(
+                                **{
+                                    key: row[key]
+                                    for key in ('name', 'evidence', 'suggestion_id')
+                                }
+                            )
+                            for row in options.get(field, [])
+                        ],
+                    )
 
 
 m_package.__init_metainfo__()

@@ -130,6 +130,14 @@ can enter or edit pages in every status. If the status changes from Finished,
 saving clears an automatic total and displays a note. Manual counts, including
 partial counts, stay saved.
 
+After choosing a book or edition, check **Suggested main genres**, **Suggested
+subgenres**, and **Suggested series** in **Book**. Open a suggestion to see the
+matched Open Library evidence. **Use this suggestion** fills blank fields and
+preserves conflicting saved values. Accepting a verified series can also set
+**Reading → Series or standalone**. Edit any accepted values directly. A new
+selection refreshes the suggestions. A record without a verified series link
+leaves the series undecided.
+
 Each lookup waits up to 25 seconds and loads its result automatically.
 **More search options** opens ISBN lookup, language, publisher, year, and medium
 hints, candidates per page, edition pagination, and recovery controls.

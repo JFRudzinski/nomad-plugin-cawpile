@@ -5,6 +5,11 @@ import re
 from dataclasses import replace
 from urllib.parse import urlencode
 
+from nomad_plugin_cawpile.metadata.classification import (
+    MAX_SERIES,
+    series_links,
+    series_name,
+)
 from nomad_plugin_cawpile.metadata.http import JsonClient, ProviderError
 from nomad_plugin_cawpile.metadata.isbn import canonical_isbn
 from nomad_plugin_cawpile.metadata.models import (
@@ -406,9 +411,11 @@ class OpenLibraryProvider:
             raise ValueError(
                 'An English title edition requires a valid work and edition.'
             )
-        return self._resolve(f'{record_id}.json', title_edition_id=title_edition_id)
+        return self._resolve(
+            f'{record_id}.json', title_edition_id=title_edition_id, include_series=True
+        )
 
-    def _resolve(self, path, *, title_edition_id=None):
+    def _resolve(self, path, *, title_edition_id=None, include_series=False):
         source = self.client.get(path)
         if source is None:
             return LookupResult(PROVIDER, (), 0)
@@ -432,6 +439,7 @@ class OpenLibraryProvider:
                 'The selected identifier and returned record differ.',
             )
         sources = [source]
+        work_source = source if candidate.scope == 'work' else None
         metadata, warnings = candidate.metadata, list(candidate.warnings)
         author_ids = metadata.author_ids
         if title_edition_id:
@@ -478,11 +486,31 @@ class OpenLibraryProvider:
             names, author_sources, author_warnings = self._resolve_authors(author_ids)
         sources.extend(author_sources)
         warnings.extend(author_warnings)
+        if include_series and work_source:
+            series_sources, series_warnings = self._series_sources(work_source.data)
+            sources.extend(series_sources)
+            warnings.extend(series_warnings)
         metadata = replace(metadata, authors=names, author_ids=author_ids)
         candidate = replace(
             candidate, metadata=metadata, warnings=tuple(dict.fromkeys(warnings))
         )
         return LookupResult(PROVIDER, (candidate,), 1, sources=tuple(sources))
+
+    def _series_sources(self, work):
+        keys = list(dict.fromkeys(key for key, _, _ in series_links(work)))
+        sources = []
+        warnings = ['series_fetch_limit_reached'] if len(keys) > MAX_SERIES else []
+        for key in keys[:MAX_SERIES]:
+            try:
+                source = self.client.get(f'{key}.json')
+            except ProviderError:
+                warnings.append('linked_series_unavailable')
+                continue
+            if source and series_name(source.data, key):
+                sources.append(source)
+            else:
+                warnings.append('linked_series_unavailable')
+        return sources, warnings
 
     def _english_title(self, record_id, title_edition_id, metadata, sources, warnings):
         title_source = self.client.get(f'{title_edition_id}.json')

@@ -6,8 +6,9 @@ const lookupPath = 'data/metadata_lookup'
 const optionCommands = ['find_candidates', 'show_editions', 'load_results', 'refresh_preview']
 const candidateCommands = ['choose_book', 'choose_edition', 'review_work']
 const candidateCollections = ['book_candidates', 'edition_candidates', 'candidates']
+const suggestionCollections = ['genre_suggestions', 'subgenre_suggestions', 'series_suggestions']
 
-function resetButtonFlags(archive, state) {
+function resetButtonFlags(archive, state, book) {
   const reset = (section, path, buttons) => {
     for (const button of buttons) {
       if (section?.[button] === true) {
@@ -20,6 +21,9 @@ function resetButtonFlags(archive, state) {
   for (const collection of candidateCollections) {
     state?.[collection]?.forEach((candidate, index) => reset(candidate, `${lookupPath}/${collection}/${index}`, candidateCommands))
   }
+  for (const collection of suggestionCollections) {
+    book?.[collection]?.forEach((candidate, index) => reset(candidate, `data/book/${collection}/${index}`, ['use_suggestion']))
+  }
 }
 
 export function searchTitleDefault(value, archive, path) {
@@ -29,7 +33,7 @@ export function searchTitleDefault(value, archive, path) {
   return value
 }
 
-function requestedCommands(state) {
+function requestedCommands(state, book) {
   const requests = commands.filter(command => state?.[command] === true).map(command => ({command, navigate: ['open_options', 'next_editions', 'previous_editions', 'load_results', 'review_candidate'].includes(command)}))
   for (const command of optionCommands) {
     if (state?.more_options?.[command] === true) requests.push({command: command === 'show_editions' ? 'load_edition_page' : command, navigate: true})
@@ -46,6 +50,11 @@ function requestedCommands(state) {
         result_fingerprint: candidate.result_fingerprint, operation,
       }, navigate: true})
     }
+  }
+  for (const suggestion of suggestionCollections.flatMap(collection => book?.[collection] || [])) {
+    if (suggestion?.use_suggestion !== true) continue
+    if (!suggestion.suggestion_id) throw new Error('Reopen a current catalogue suggestion.')
+    requests.push({command: 'apply_classification', suggestionId: suggestion.suggestion_id, navigate: true})
   }
   return requests
 }
@@ -122,12 +131,13 @@ function askToReplace(replacement) {
 
 function affectsSelection({path}) {
   return path === 'data' || path === 'data/book' || path.startsWith('data/book/') ||
-    ['data/reading', 'data/reading/status', 'data/reading/pages_read'].includes(path)
+    ['data/reading', 'data/reading/status', 'data/reading/pages_read', 'data/reading/series_or_standalone'].includes(path)
 }
 
 async function finishAction(api, entryId, request, confirm, archive) {
   if (!request.navigate) return undefined
   if (request.command === 'open_options') return `${lookupPath}/more_options`
+  if (request.command === 'apply_classification') return 'data/book'
   let state
   try {
     state = await readActionState(api, entryId)
@@ -162,22 +172,22 @@ export async function saveMetadataAction(api, archive, serialize, confirm = askT
   if (serialize({m_def: data?.m_def})?.m_def !== readingSchema) return false
   let selected
   try {
-    selected = requestedCommands(data.metadata_lookup)
+    selected = requestedCommands(data.metadata_lookup, data.book)
   } finally {
     // Native action fields live outside the change stack. A refetch can keep
     // their true value when the same array slot changes from work to edition.
     // Consume UI triggers immediately, independently of server-side receipts.
-    resetButtonFlags(archive, data.metadata_lookup)
+    resetButtonFlags(archive, data.metadata_lookup, data.book)
   }
   if (!selected.length) return false
   if (selected.length !== 1) throw new Error('Use one metadata action at a time.')
   if (pending.has(archive)) throw new Error('Wait for the current metadata action to finish.')
   const request = selected[0]
   const isSelection = request.selection?.operation === 'resolve' || request.command === 'review_candidate' ||
-    request.command === 'load_results'
+    request.command === 'load_results' || request.command === 'apply_classification'
   const pendingEdits = [...archive.changeStack]
   if (isSelection && pendingEdits.some(affectsSelection)) {
-    throw new Error('Save your Book, reading status, or pages edits before loading a selection.')
+    throw new Error('Save your Book edits or changes to status, pages, or series before loading a selection.')
   }
   const changes = (isSelection ? [] : pendingEdits).map(({path, action, new_value}) => ({
     path,
@@ -192,6 +202,7 @@ export async function saveMetadataAction(api, archive, serialize, confirm = askT
     changes.push({path: `${lookupPath}/query_title`, action: 'upsert', new_value: data.book.title})
   }
   if (request.selection) changes.push({path: `${lookupPath}/selection`, action: 'upsert', new_value: request.selection})
+  if (request.suggestionId) changes.push({path: `${lookupPath}/classification_choice`, action: 'upsert', new_value: request.suggestionId})
   changes.push({path: `${lookupPath}/${request.command}`, action: 'upsert', new_value: true})
   pending.add(archive)
   try {
