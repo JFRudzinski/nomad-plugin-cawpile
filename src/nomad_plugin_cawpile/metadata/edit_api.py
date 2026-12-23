@@ -40,11 +40,11 @@ def edit_lock(entry_id):
 
 def disown_edited_book_fields(document, changes):
     data = document.get('data') or {}
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or data.get('m_def') != BOOK_SCHEMA:
         return changes
     lookup = data.get('metadata_lookup') or {}
     owned = lookup.get('catalogue_fields') or {}
-    if data.get('m_def') != BOOK_SCHEMA or not owned:
+    if not owned:
         return changes
     paths = [change.path.strip('/').split('/') for change in changes]
     if any(
@@ -76,6 +76,7 @@ def disown_edited_book_fields(document, changes):
 @app.post(
     '/entries/{entry_id}/edit',
     response_model=EntryEditResponse,
+    response_model_exclude_unset=True,
     response_model_exclude_none=True,
 )
 def edit_entry(

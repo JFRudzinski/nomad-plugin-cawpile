@@ -27,6 +27,12 @@ def test_touching_a_saved_catalogue_field_makes_it_manual_even_for_the_same_valu
     assert disown_edited_book_fields(document, unrelated) == unrelated
 
 
+def test_ordinary_entry_keeps_its_own_metadata_lookup_field():
+    document = {'data': {'m_def': 'other.Schema', 'metadata_lookup': 'custom data'}}
+    changes = [ArchiveChange(path='data/metadata_lookup', new_value='edited data')]
+    assert disown_edited_book_fields(document, changes) == changes
+
+
 def test_raw_replacement_does_not_write_when_the_baseline_changed(tmp_path):
     import json
     from contextlib import contextmanager
