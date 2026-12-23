@@ -108,7 +108,7 @@ test('a second click cannot dispatch another action while the first is waiting',
   assert.equal(await first, true)
 })
 
-test('choosing a book saves its identity and requests navigation to its first loaded edition', async () => {
+test('finding editions saves the book identity and requests navigation to its first loaded edition', async () => {
   const {data, raw, calls, archive, api} = fixture()
   archive.changeStack = []
   data.metadata_lookup = {book_candidates: [{record_id: '/works/OL1W', kind: 'work', result_fingerprint: 'search-results', choose_book: true}]}
@@ -130,16 +130,16 @@ test('choosing a book saves its identity and requests navigation to its first lo
   assert.deepEqual(raw.data.book.authors, [{name: 'Preserved author'}])
 })
 
-test('choosing an edition opens the review and retains newly typed edits while waiting', async () => {
+test('choosing an edition opens Book and retains newly typed edits while waiting', async () => {
   const {data, archive, api} = fixture()
   archive.changeStack = []
   data.metadata_lookup = {candidates: [{record_id: '/books/OL2M', kind: 'edition', result_fingerprint: 'editions', choose_edition: true}]}
   const edit = api.post
   api.post = async (url, body) => {
     if (url.endsWith('/edit')) return edit(url, body)
-    return {data: {archive: {data: {metadata_lookup: {workflow_status: 'COMPLETED', request: {operation: 'resolve'}}}}}}
+    return {data: {archive: {data: {metadata_lookup: {workflow_status: 'COMPLETED', request: {operation: 'resolve', record_id: '/books/OL2M'}, workflow_id: 'workflow', filled_workflow_id: 'workflow'}}}}}
   }
-  assert.deepEqual(await saveMetadataAction(api, archive, structuredClone), {navigation: 'data/metadata_lookup'})
+  assert.deepEqual(await saveMetadataAction(api, archive, structuredClone), {navigation: 'data/book'})
   const original = api.post
   api.post = async (...args) => {
     const response = await original(...args)
@@ -219,4 +219,37 @@ test('editing the same field in place while waiting keeps the newer value unsave
   await saveMetadataAction(api, archive, structuredClone)
   assert.equal(archive.changeStack.length, 1)
   assert.equal(archive.changeStack[0].new_value, 'Newer title typed during lookup')
+})
+
+test('continuing without an edition fills Book and navigates there', async () => {
+  const {data, raw, api, archive} = fixture()
+  archive.changeStack = []
+  data.metadata_lookup = {book_candidates: [{record_id: '/works/OL1W', kind: 'work', result_fingerprint: 'books', review_work: true}]}
+  const edit = api.post
+  api.post = async (url, body) => {
+    if (url.endsWith('/edit')) return edit(url, body)
+    return {data: {archive: {data: {metadata_lookup: {
+      workflow_status: 'COMPLETED', workflow_id: 'work-fill', filled_workflow_id: 'work-fill',
+      request: {operation: 'resolve', record_id: '/works/OL1W'},
+    }}}}}
+  }
+  assert.deepEqual(await saveMetadataAction(api, archive, structuredClone), {navigation: 'data/book'})
+  assert.equal(raw.data.metadata_lookup.selection.operation, 'resolve')
+})
+
+test('a pending or failed resolution stays on lookup until Book is filled', async () => {
+  for (const filled of [undefined, 'older-workflow']) {
+    const {data, api, archive} = fixture()
+    archive.changeStack = []
+    data.metadata_lookup = {load_results: true}
+    const edit = api.post
+    api.post = async (url, body) => {
+      if (url.endsWith('/edit')) return edit(url, body)
+      return {data: {archive: {data: {metadata_lookup: {
+        workflow_status: 'COMPLETED', workflow_id: 'current', filled_workflow_id: filled,
+        request: {operation: 'resolve'},
+      }}}}}
+    }
+    assert.deepEqual(await saveMetadataAction(api, archive, structuredClone), {navigation: 'data/metadata_lookup'})
+  }
 })

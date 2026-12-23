@@ -171,6 +171,36 @@ def _show_preview(document):
     )
 
 
+def _fill_selected_book(document):
+    state = document['data']['metadata_lookup']
+    receipt = state.get('fill_receipt') or state['workflow_id']
+    if state.get('filled_receipt') == receipt:
+        state['message'] = (
+            'This selection is already loaded in Book. You can edit the fields there.'
+        )
+        return
+    preview = build_preview(document['data'].get('book', {}), state['result'])
+    for change in preview['changes']:
+        change['accept'] = True
+    book, history = apply_preview(
+        document['data'].get('book', {}), state['result'], preview
+    )
+    saved_history = [*(state.get('history') or []), *history]
+    sources = dict(state.get('accepted_sources') or {})
+    for source in state['result']['sources']:
+        sources.setdefault(source['sha256'], copy.deepcopy(source))
+    document['data']['book'] = book
+    state.update(
+        history=saved_history,
+        accepted_sources=sources,
+        preview=None,
+        changes=[],
+        filled_receipt=receipt,
+        filled_workflow_id=state['workflow_id'],
+        message=f'Loaded {len(history)} metadata fields into Book. You can edit the fields there.',
+    )
+
+
 def _checked_preview(state):
     preview = copy.deepcopy(state.get('preview', {}))
     expected = {c['field']: c for c in preview.get('changes', [])}
@@ -255,11 +285,13 @@ def _start(document, command, gateway):
         else 0,
     )
     state.update(
+        query_title=query.title,
         request=request.model_dump(),
         request_fingerprint=request.fingerprint,
         lookup_query_fingerprint=query.fingerprint,
         workflow_id=gateway.start(request),
         workflow_status='PENDING',
+        fill_receipt=state.get('command_receipt'),
         message='Lookup started. Waiting for results automatically.',
         preview=None,
         changes=[],
@@ -324,7 +356,7 @@ def _load(document, gateway):
             edition_summary=f'Edition page {page}: {len(report.get("candidates", []))} displayed, {total if total is not None else "unknown"} in the catalogue. Use Next edition page for more.',
         )
     if report.get('operation') == 'resolve' and report.get('candidates'):
-        _show_preview(document)
+        _fill_selected_book(document)
     else:
         total, count = report.get('total'), len(report.get('candidates', []))
         exact = 'exact_title_only' in report.get('warnings', [])

@@ -547,7 +547,7 @@ def test_initial_save_failure_prevents_action_launch():
     assert gateway.started == []
 
 
-def test_load_preview_and_apply_round_trip_survives_schema_serialization(
+def test_selection_fills_book_and_reloading_does_not_replace_later_manual_edits(
     resolved_report,
 ):
     query = BookLookupRequest(
@@ -560,9 +560,16 @@ def test_load_preview_and_apply_round_trip_survives_schema_serialization(
     )
     document = {
         'data': {
-            'book': {'title': 'A shared title', 'publisher': 'Existing'},
+            'book': {
+                'title': 'A shared title',
+                'publisher': 'Existing',
+                'authors': [{'name': 'Old author'}],
+                'publication_year': 2001,
+                'main_genre': 'My genre',
+            },
             'reading': {'hours_listened': 3},
             'rating': {'characters': 8},
+            'tracking': {'notes': 'My notes'},
             'metadata_lookup': {
                 'workflow_id': 'workflow',
                 'request_fingerprint': query.fingerprint,
@@ -575,28 +582,32 @@ def test_load_preview_and_apply_round_trip_survives_schema_serialization(
     store = MemoryStore(document)
     gateway = Gateway(store, resolved_report)
     loaded = run_command(store, gateway)
+    assert loaded['data']['book']['publisher'] == 'Example Press'
+    assert loaded['data']['book']['authors'] == [{'name': 'Right Author'}]
+    assert loaded['data']['book']['publication_year'] == 1954
+    assert loaded['data']['book']['edition_publication_year'] == 1988
+    assert loaded['data']['book']['main_genre'] == 'My genre'
+    assert loaded['data']['book']['isbn'] == '9780140328721'
+    assert not loaded['data']['metadata_lookup']['changes']
+    assert loaded['data']['metadata_lookup']['preview'] is None
+    assert loaded['data']['metadata_lookup']['filled_workflow_id'] == 'workflow'
+    for key in ('reading', 'rating', 'tracking'):
+        assert loaded['data'][key] == original['data'][key]
     section = BookMetadataLookup.m_from_dict(loaded['data']['metadata_lookup'])
     serialized = section.m_to_dict()
-    # The browser also annotates scalar JSON quantities and serializes integral
-    # floats as integers. Exercise the changes observed in a real GUI save.
     serialized['result']['m_def'] = (
         f'{BookMetadataLookup.m_def.qualified_name()}.result'
     )
     score = serialized['result']['candidates'][0]['ranking_score']
-    assert score == int(score)
     serialized['result']['candidates'][0]['ranking_score'] = int(score)
     store.document['data']['metadata_lookup'] = serialized
-    trigger(store, 'apply_changes')
-    applied = run_command(store, gateway)
-    assert applied['data']['book']['publisher'] == 'Existing'
-    assert applied['data']['book']['isbn'] == '9780140328721'
-    assert applied['data']['reading'] == original['data']['reading']
-    assert applied['data']['rating'] == original['data']['rating']
-    assert applied['data']['metadata_lookup']['history']
-    assert applied['data']['metadata_lookup']['accepted_sources']
-    reparsed = BookMetadataLookup.m_from_dict(applied['data']['metadata_lookup'])
-    assert reparsed.history
-    assert reparsed.m_to_dict()['accepted_sources']
+    store.document['data']['book']['publisher'] = 'Manual correction after selection'
+    history = copy.deepcopy(serialized['history'])
+    trigger(store, 'load_results')
+    repeated = run_command(store, gateway)
+    assert repeated['data']['book']['publisher'] == 'Manual correction after selection'
+    assert repeated['data']['metadata_lookup']['history'] == history
+    assert repeated['data']['metadata_lookup']['accepted_sources']
     assert not gateway.started
     before = store.load()
     run_command(store, gateway)
@@ -887,7 +898,8 @@ def test_search_and_edition_lists_survive_review_and_allow_choosing_another_work
     listed = command('choose_candidate', books[0], 'editions')
     editions = copy.deepcopy(listed['edition_candidates'])
     reviewed = command('choose_candidate', editions[0], 'resolve')
-    assert reviewed['changes']
+    assert not reviewed['changes']
+    assert store.document['data']['book']['publisher'] == 'Example Press'
     assert reviewed['book_candidates'] == books
     assert reviewed['edition_candidates'] == editions
     changed = command('choose_candidate', books[1], 'editions')
@@ -993,3 +1005,93 @@ def test_old_candidate_button_flags_are_consumed_by_explicit_commands():
     updated = run_command(store, Gateway(store))['data']['metadata_lookup']
     for key in ('candidates', 'book_candidates', 'edition_candidates'):
         assert updated[key] == [{'name': 'Keep this row'}]
+
+
+def test_continue_without_edition_replaces_work_metadata_and_keeps_edition_fields(
+    work, client_factory
+):
+    client, _, _ = client_factory(
+        [work, {'key': '/authors/OL1A', 'name': 'Right Author'}]
+    )
+    request = BookLookupRequest(
+        user_id='reader',
+        operation='resolve',
+        record_id='/works/OL1W',
+        title='A shared title',
+    )
+    report = execute_lookup(request, BookLookupService(OpenLibraryProvider(client)))
+    original = {
+        'title': 'Old title',
+        'authors': [{'name': 'Old author'}],
+        'publication_year': 2000,
+        'publisher': 'My edition publisher',
+        'isbn': '9780140328721',
+        'translator': 'My translator',
+        'edition_publication_year': 1988,
+        'catalog_page_count': 96,
+        'original_language': 'My language',
+    }
+    state = {
+        'load_results': True,
+        'query_title': request.title,
+        'workflow_id': 'work-selection',
+        'request_fingerprint': request.fingerprint,
+        'lookup_query_fingerprint': request.query().fingerprint,
+    }
+    store = MemoryStore({'data': {'book': original, 'metadata_lookup': state}})
+    result = run_command(store, Gateway(store, report))
+    book = result['data']['book']
+    assert book['title'] == 'A shared title'
+    assert book['authors'] == [{'name': 'Right Author'}]
+    assert book['publication_year'] == 1954
+    for key in (
+        'publisher',
+        'isbn',
+        'translator',
+        'edition_publication_year',
+        'catalog_page_count',
+        'original_language',
+    ):
+        assert book[key] == original[key]
+    assert not result['data']['metadata_lookup']['changes']
+    assert result['data']['metadata_lookup']['filled_workflow_id'] == 'work-selection'
+
+
+def test_new_explicit_selection_can_refill_after_manual_correction(resolved_report):
+    query = BookLookupRequest(user_id='reader', title='A shared title')
+    row = candidate_rows(resolved_report)[0]
+    store = MemoryStore(
+        {
+            'data': {
+                'book': {'title': query.title, 'publisher': 'My correction'},
+                'metadata_lookup': {
+                    'choose_candidate': True,
+                    'edition_result': resolved_report,
+                    'lookup_query_fingerprint': query.query().fingerprint,
+                    'filled_receipt': 'previous explicit choice',
+                    'workflow_id': 'workflow',
+                    'workflow_status': 'COMPLETED',
+                    'selection': {
+                        'record_id': row['record_id'],
+                        'scope': row['kind'],
+                        'operation': 'resolve',
+                        'result_fingerprint': row['result_fingerprint'],
+                    },
+                },
+            }
+        }
+    )
+    gateway = Gateway(store)
+
+    def start(request):
+        gateway.started.append(request)
+        gateway.report = dict(resolved_report, request_fingerprint=request.fingerprint)
+        return 'workflow'
+
+    gateway.start = start
+    result = run_command(store, gateway, wait_seconds=1)
+    assert result['data']['book']['publisher'] == 'Example Press'
+    assert (
+        result['data']['metadata_lookup']['filled_receipt']
+        != 'previous explicit choice'
+    )

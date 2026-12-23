@@ -30,7 +30,7 @@ export function searchTitleDefault(value, archive, path) {
 }
 
 function requestedCommands(state) {
-  const requests = commands.filter(command => state?.[command] === true).map(command => ({command, navigate: ['open_options', 'next_editions', 'previous_editions'].includes(command)}))
+  const requests = commands.filter(command => state?.[command] === true).map(command => ({command, navigate: ['open_options', 'next_editions', 'previous_editions', 'load_results', 'review_candidate'].includes(command)}))
   for (const command of optionCommands) {
     if (state?.more_options?.[command] === true) requests.push({command: command === 'show_editions' ? 'load_edition_page' : command, navigate: true})
   }
@@ -55,9 +55,14 @@ async function destination(api, entryId, request) {
   if (request.command === 'open_options') return `${parent}/more_options`
   try {
     const response = await api.post(`entries/${entryId}/archive/query`, {required: {data: {metadata_lookup: {
-      workflow_status: '*', request: '*', edition_candidates: '*',
+      workflow_status: '*', workflow_id: '*', filled_workflow_id: '*', request: '*', edition_candidates: '*',
     }}}})
     const state = response?.data?.archive?.data?.metadata_lookup
+    if (state?.workflow_status === 'COMPLETED' && state.request?.operation === 'resolve' &&
+        state.workflow_id && state.filled_workflow_id === state.workflow_id &&
+        (!request.selection || state.request.record_id === request.selection.record_id)) {
+      return 'data/book'
+    }
     if (state?.workflow_status === 'COMPLETED' && state.request?.operation === 'editions' && state.edition_candidates?.length &&
         (!request.selection || state.request.record_id === request.selection.record_id)) {
       return `${parent}/edition_candidates/0`

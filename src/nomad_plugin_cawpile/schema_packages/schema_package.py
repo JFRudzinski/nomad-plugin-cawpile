@@ -499,11 +499,11 @@ class BookWorkCandidate(BookLookupCandidate):
         },
     )
     choose_book = _lookup_button(
-        'Choose this book', 'Load the editions of this book and open the first edition.'
+        'Find editions', 'Find the editions of this book and open the first edition.'
     )
     review_work = _lookup_button(
         'Continue without an edition',
-        'Use this when you cannot identify the edition you read. Review the book’s title, author, original publication year, and explicit original language. ISBN, publisher, translator, page count, and edition year remain unchanged.',
+        'Fill the available work metadata in Book and open the form for editing. Existing matching fields are replaced; edition details are kept.',
     )
     authors = Quantity(
         type=str,
@@ -543,7 +543,7 @@ class BookEditionCandidate(BookLookupCandidate):
     )
     choose_edition = _lookup_button(
         'Choose this edition',
-        'Load the metadata for this edition and open the changes for review.',
+        'Replace available book metadata with this edition’s details and open Book for editing.',
     )
 
 
@@ -551,6 +551,7 @@ class BookLookupOptions(ArchiveSection):
     m_def = Section(
         label='More search options',
         description='Optional precise search hints, pagination, and recovery controls.',
+        a_display={'visible': {'exclude': ['refresh_preview']}},
     )
     query_isbn = Quantity(
         type=str,
@@ -620,7 +621,7 @@ class BookMetadataChange(ArchiveSection):
 class BookMetadataLookup(ArchiveSection):
     m_def = Section(
         label='Find book metadata',
-        description='Find candidates, select a work or edition, and review the checked field changes before applying. Each lookup waits up to 25 seconds and loads results automatically. Use Load lookup results if it takes longer. Existing metadata may be inaccurate; author and other search hints are optional.',
+        description='Find book candidates, then find editions or continue without one. Choosing an edition or continuing without one fills the available metadata directly into Book, replacing matching fields. You can edit them there. Each lookup waits up to 25 seconds and loads results automatically; use Load lookup results if it takes longer.',
         a_display={
             'visible': {
                 'exclude': [
@@ -654,6 +655,11 @@ class BookMetadataLookup(ArchiveSection):
                     'edition_result',
                     'candidates',
                     'load_edition_page',
+                    'changes',
+                    'apply_changes',
+                    'fill_receipt',
+                    'filled_receipt',
+                    'filled_workflow_id',
                 ]
             }
         },
@@ -775,6 +781,9 @@ class BookMetadataLookup(ArchiveSection):
         'Apply only checked bibliographic changes and retain their source history.',
     )
     command_receipt = Quantity(type=str)
+    fill_receipt = Quantity(type=str)
+    filled_receipt = Quantity(type=str)
+    filled_workflow_id = Quantity(type=str)
     edition_work_id = Quantity(type=str)
     request = Quantity(type=JSON)
     request_fingerprint = Quantity(type=str)
