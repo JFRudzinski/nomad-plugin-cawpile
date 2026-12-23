@@ -1,19 +1,26 @@
 """Durable ELN command bridge; provider requests belong to the registered action."""
 
 import copy
+import json
+import os
 import time
 import uuid
 from collections import Counter
+from pathlib import Path
+from stat import S_IMODE
+from tempfile import TemporaryDirectory
 
 from nomad_plugin_cawpile.actions import ACTION_ID
 from nomad_plugin_cawpile.actions.models import BookLookupRequest
 from nomad_plugin_cawpile.metadata.enrichment import (
     ReviewError,
-    apply_preview,
-    build_preview,
     retain_work_evidence,
 )
 from nomad_plugin_cawpile.metadata.models import LookupQuery, fingerprint
+from nomad_plugin_cawpile.metadata.replacement import (
+    apply_replacement,
+    replacement_plan,
+)
 
 COMMANDS = (
     'open_options',
@@ -28,6 +35,8 @@ COMMANDS = (
     'load_results',
     'refresh_preview',
     'apply_changes',
+    'confirm_replacement',
+    'cancel_replacement',
 )
 QUERY_FIELDS = (
     'title',
@@ -153,69 +162,60 @@ def selected_record(state):
     return candidates[position - 1]
 
 
-def _show_preview(document):
-    state = document['data']['metadata_lookup']
-    preview = build_preview(document['data'].get('book', {}), state['result'])
-    state['preview'] = preview
-    state['changes'] = [
-        {
-            k: change[k]
-            for k in ('field', 'label', 'current_display', 'proposed_display', 'accept')
-        }
-        for change in preview['changes']
-    ]
-    state['message'] = (
-        'Review the proposed changes. Empty fields are checked; existing values change only when checked.'
-        if preview['changes']
-        else 'No bibliographic changes are proposed.'
-    )
-
-
-def _fill_selected_book(document):
+def _stage_replacement(document, gateway):
     state = document['data']['metadata_lookup']
     receipt = state.get('fill_receipt') or state['workflow_id']
     if state.get('filled_receipt') == receipt:
+        state['message'] = 'This selection is already loaded in Book.'
+        return
+    if state.get('cancelled_receipt') == receipt:
         state['message'] = (
-            'This selection is already loaded in Book. You can edit the fields there.'
+            'Replacement cancelled. Choose a candidate again to start a new selection.'
         )
         return
-    preview = build_preview(document['data'].get('book', {}), state['result'])
-    for change in preview['changes']:
-        change['accept'] = True
-    book, history = apply_preview(
-        document['data'].get('book', {}), state['result'], preview
-    )
-    saved_history = [*(state.get('history') or []), *history]
-    sources = dict(state.get('accepted_sources') or {})
-    for source in state['result']['sources']:
-        sources.setdefault(source['sha256'], copy.deepcopy(source))
-    document['data']['book'] = book
-    state.update(
-        history=saved_history,
-        accepted_sources=sources,
-        preview=None,
-        changes=[],
-        filled_receipt=receipt,
-        filled_workflow_id=state['workflow_id'],
-        message=f'Loaded {len(history)} metadata fields into Book. You can edit the fields there.',
-    )
+    plan = replacement_plan(document, gateway.entry_id)
+    if plan['clears'] or plan['replaces']:
+        state['replacement'] = {
+            key: plan[key]
+            for key in (
+                'token',
+                'title',
+                'scope',
+                'edition',
+                'clears',
+                'replaces',
+                'retained',
+            )
+        }
+        state['message'] = 'Confirm replacement of the previous catalogue metadata.'
+    else:
+        apply_replacement(document, plan)
 
 
-def _checked_preview(state):
-    preview = copy.deepcopy(state.get('preview', {}))
-    expected = {c['field']: c for c in preview.get('changes', [])}
-    rows = state.get('changes', [])
-    if len({r.get('field') for r in rows}) != len(rows) or len(rows) != len(expected):
-        raise ReviewError('The preview rows changed. Refresh the preview.')
-    for row in rows:
-        original = expected.get(row.get('field'))
-        if original is None or any(
-            row.get(k) != original[k]
-            for k in ('label', 'current_display', 'proposed_display')
-        ):
-            raise ReviewError('The displayed proposal changed. Refresh the preview.')
-        original['accept'] = row.get('accept') is True
-    return preview
+def _finish_replacement(document, command, gateway):
+    state = document['data']['metadata_lookup']
+    staged = state.get('replacement') or {}
+    token = state.pop('replacement_token', None)
+    if not token or token != staged.get('token'):
+        raise ReviewError(
+            'This replacement is no longer current. Load the results again.'
+        )
+    if command == 'cancel_replacement':
+        state.update(
+            replacement=None,
+            cancelled_receipt=state.get('fill_receipt') or state['workflow_id'],
+            message='Replacement cancelled.',
+        )
+        return
+    _current_results(document, state.get('result'))
+    plan = replacement_plan(document, gateway.entry_id)
+    if plan['token'] != token:
+        state.update(
+            replacement=None,
+            message='Book metadata changed. Load lookup results to review the replacement again.',
+        )
+        return
+    apply_replacement(document, plan)
 
 
 def _current_results(document, report=None):
@@ -229,11 +229,12 @@ def _current_results(document, report=None):
         )
 
 
-def _start(document, command, gateway):
+def _start(document, command, gateway, *, supersede=False):
     state = document['data']['metadata_lookup']
-    if state.get('workflow_id') and state.get('workflow_status') in (
-        'PENDING',
-        'RUNNING',
+    if (
+        not supersede
+        and state.get('workflow_id')
+        and state.get('workflow_status') in ('PENDING', 'RUNNING')
     ):
         status, _ = gateway.poll(state['workflow_id'])
         if status in ('PENDING', 'RUNNING'):
@@ -292,6 +293,8 @@ def _start(document, command, gateway):
         workflow_id=gateway.start(request),
         workflow_status='PENDING',
         fill_receipt=state.get('command_receipt'),
+        replacement=None,
+        replacement_token=None,
         message='Lookup started. Waiting for results automatically.',
         preview=None,
         changes=[],
@@ -356,7 +359,7 @@ def _load(document, gateway):
             edition_summary=f'Edition page {page}: {len(report.get("candidates", []))} displayed, {total if total is not None else "unknown"} in the catalogue. Use Next edition page for more.',
         )
     if report.get('operation') == 'resolve' and report.get('candidates'):
-        _fill_selected_book(document)
+        _stage_replacement(document, gateway)
     else:
         total, count = report.get('total'), len(report.get('candidates', []))
         exact = 'exact_title_only' in report.get('warnings', [])
@@ -417,6 +420,7 @@ def _choose_candidate(document, gateway):
         document,
         'show_editions' if operation == 'editions' else 'review_candidate',
         gateway,
+        supersede=True,
     )
 
 
@@ -455,27 +459,13 @@ def _perform(document, command, gateway):
         _start(document, command, gateway)
     elif command == 'load_results':
         _load(document, gateway)
-    elif command == 'refresh_preview':
-        _current_results(document)
-        _show_preview(document)
+    elif command in ('confirm_replacement', 'cancel_replacement'):
+        _finish_replacement(document, command, gateway)
     else:
-        _current_results(document)
-        book, history = apply_preview(
-            document['data'].get('book', {}),
-            state.get('result', {}),
-            _checked_preview(state),
-        )
-        document['data']['book'] = book
-        state['history'] = [*(state.get('history') or []), *history]
-        if history:
-            sources = dict(state.get('accepted_sources') or {})
-            for source in state['result']['sources']:
-                sources.setdefault(source['sha256'], copy.deepcopy(source))
-            state['accepted_sources'] = sources
         state.update(
             preview=None,
             changes=[],
-            message=f'Applied {len(history)} selected changes. Source snapshots are saved with this entry.',
+            message='Choose a candidate again to replace catalogue metadata.',
         )
 
 
@@ -575,15 +565,21 @@ class RawEntryStore:
             return copy.deepcopy(document)
 
     def save(self, expected, updated):
-        with self.context.update_entry(
-            self.mainfile, write=True, process=False
-        ) as current:
-            if fingerprint(current) != fingerprint(expected):
+        path = Path(self.context.upload_files.raw_file_object(self.mainfile).os_path)
+        # Stage a complete file on the same filesystem so a failed write cannot
+        # leave the original archive truncated or partly replaced.
+        with TemporaryDirectory(prefix='.cawpile-', dir=path.parent) as directory:
+            staged = Path(directory) / 'entry.json'
+            with staged.open(mode='w', encoding='utf-8') as stream:
+                json.dump(updated, stream, ensure_ascii=False, allow_nan=False)
+                stream.flush()
+                os.fchmod(stream.fileno(), S_IMODE(path.stat().st_mode))
+                os.fsync(stream.fileno())
+            if fingerprint(self.load()) != fingerprint(expected):
                 raise ReviewError(
                     'The raw entry changed during this operation. Reload before trying again.'
                 )
-            current.clear()
-            current.update(copy.deepcopy(updated))
+            staged.replace(path)
 
 
 class NomadActionGateway:

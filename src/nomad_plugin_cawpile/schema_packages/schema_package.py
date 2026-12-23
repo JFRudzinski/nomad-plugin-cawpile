@@ -85,6 +85,7 @@ class BookDetails(ArchiveSection):
     )
 
     title = Quantity(type=str, a_eln={'component': 'StringEditQuantity'})
+    catalogue_notice = Quantity(type=str, label='Check retained fields')
     english_title = Quantity(
         type=str,
         description='English title verified from an English-language edition, when available.',
@@ -503,7 +504,7 @@ class BookWorkCandidate(BookLookupCandidate):
     )
     review_work = _lookup_button(
         'Continue without an edition',
-        'Fill the available work metadata in Book and open the form for editing. Existing matching fields are replaced; edition details are kept.',
+        'Fill work metadata in Book. Confirm before replacing or clearing earlier catalogue values.',
     )
     authors = Quantity(
         type=str,
@@ -543,7 +544,7 @@ class BookEditionCandidate(BookLookupCandidate):
     )
     choose_edition = _lookup_button(
         'Choose this edition',
-        'Replace available book metadata with this edition’s details and open Book for editing.',
+        'Fill Book from this edition. Confirm before replacing or clearing earlier catalogue values.',
     )
 
 
@@ -621,7 +622,7 @@ class BookMetadataChange(ArchiveSection):
 class BookMetadataLookup(ArchiveSection):
     m_def = Section(
         label='Find book metadata',
-        description='Find book candidates, then find editions or continue without one. Choosing an edition or continuing without one fills the available metadata directly into Book, replacing matching fields. You can edit them there. Each lookup waits up to 25 seconds and loads results automatically; use Load lookup results if it takes longer.',
+        description='Choose a book or edition to fill Book. You can review changes to earlier catalogue values before confirming. Edit the result directly in Book. Use Load lookup results if the lookup takes longer than 25 seconds.',
         a_display={
             'visible': {
                 'exclude': [
@@ -660,6 +661,14 @@ class BookMetadataLookup(ArchiveSection):
                     'fill_receipt',
                     'filled_receipt',
                     'filled_workflow_id',
+                    'catalogue_fields',
+                    'catalogue_work',
+                    'replacement',
+                    'replacement_token',
+                    'confirm_replacement',
+                    'cancel_replacement',
+                    'cancelled_receipt',
+                    'retained_metadata',
                 ]
             }
         },
@@ -784,6 +793,14 @@ class BookMetadataLookup(ArchiveSection):
     fill_receipt = Quantity(type=str)
     filled_receipt = Quantity(type=str)
     filled_workflow_id = Quantity(type=str)
+    catalogue_fields = Quantity(type=JSON)
+    catalogue_work = Quantity(type=JSON)
+    replacement = Quantity(type=JSON)
+    replacement_token = Quantity(type=str)
+    confirm_replacement = Quantity(type=bool)
+    cancel_replacement = Quantity(type=bool)
+    cancelled_receipt = Quantity(type=str)
+    retained_metadata = Quantity(type=JSON, shape=['*'])
     edition_work_id = Quantity(type=str)
     request = Quantity(type=JSON)
     request_fingerprint = Quantity(type=str)
@@ -826,9 +843,19 @@ class BookReading(EntryData):
     def normalize(self, archive: 'EntryArchive', logger: 'BoundLogger') -> None:
         super().normalize(archive, logger)
         lookup = self.metadata_lookup
-        if lookup is not None:
-            if not lookup.query_title and self.book is not None:
+        if lookup is not None and self.book is not None:
+            if not lookup.query_title:
                 lookup.query_title = self.book.title
+            retained = lookup.retained_metadata or []
+            lines = [
+                f'{item["label"]} (catalogue: {item["catalogue_value"]})'
+                if item.get('catalogue_value')
+                else item['label']
+                for item in retained
+            ]
+            self.book.catalogue_notice = (
+                'Your values were kept for: ' + '; '.join(lines) if lines else None
+            )
 
 
 m_package.__init_metainfo__()

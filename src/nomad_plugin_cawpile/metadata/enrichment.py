@@ -21,7 +21,7 @@ FIELD_LABELS = {
     'translator': 'Translator',
     'original_language': 'Original language (ISO code)',
 }
-DERIVED_FIELDS = {'author_display', 'publication_year_term'}
+DERIVED_FIELDS = {'author_display', 'publication_year_term', 'catalogue_notice'}
 
 
 class ReviewError(ValueError):

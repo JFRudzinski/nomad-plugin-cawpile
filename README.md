@@ -90,8 +90,9 @@ provide the workflow described below.
 
 Create a **CAWPILE Book Reading**, enter its title, and open **Find book metadata**.
 For an older entry, add that optional subsection before using its controls.
-Each action button saves pending edits and executes its command. Wait for
-saving/processing to finish before the next action. Other form edits use **Save**.
+Use **Save** for your own Book edits before choosing a candidate. The selection
+action resolves the catalogue result and preserves pending edits elsewhere.
+Wait for each action to finish before choosing the next one.
 
 1. **Title** defaults to the title in Book metadata. Add an optional **Author**
    hint, then click **Find book candidates**. Only complete-title matches are
@@ -108,7 +109,8 @@ saving/processing to finish before the next action. Other form edits use **Save*
    **Edition candidates**, so you can return and choose another book. A new search
    replaces the book results. If you cannot identify your edition, choose
    **Continue without an edition** to fill the available work details and open
-   **Book** for editing. Edition fields stay as entered.
+   **Book** for editing. Confirm before clearing any edition details filled by
+   a previous lookup.
 3. Editions are labelled by **publisher — year — translator — language — pages**, where those
    credits are available. Language, format, page count, ISBN, and other
    distinguishing fields appear first. Repeated summaries include a catalogue
@@ -118,8 +120,9 @@ saving/processing to finish before the next action. Other form edits use **Save*
    Up to 100 editions are ranked together before paging (a page-aligned window
    for other page sizes); larger catalogues are ranked within each window.
 4. Edit any values directly in **Book** and use **Save** for your corrections.
-   Selection replaces existing values for fields supplied by the catalogue;
-   missing fields stay as entered. There is no separate Changes/apply step.
+   Selection fills blank fields and asks for confirmation before replacing or
+   clearing prior catalogue values. Values you enter or edit are preserved.
+   Review any retained values listed under **Check retained fields**.
 
 Each lookup waits up to 25 seconds and loads its result automatically.
 **More search options** opens ISBN lookup, language, publisher, year, and medium
@@ -142,8 +145,7 @@ Explicit edition author credits take precedence over ambiguous work credits.
 **Original publication year** (`book.publication_year`) comes from the work's
 first-publication date or its saved matching search record, never an edition date.
 **Edition publication year** is separate. An unavailable original year stays
-unknown. Selecting a result replaces a stored year when an original year is
-available; the old
+unknown. Selecting a result can update a year filled by an earlier lookup. The old
 `first_publication_year` field remains readable for compatibility but is hidden.
 Original language is proposed only from explicit `original_languages` or
 `translated_from` metadata. The complete source snapshots also retain subjects,
@@ -151,8 +153,8 @@ physical format, and other catalogue fields. Subjects do not identify the user's
 genre, and physical binding does not identify literary form or the medium read.
 
 Changing search inputs requires a new lookup. Re-loading an already filled
-result preserves later manual edits. Explicitly choosing a candidate again
-fills its values again. Ordinary saving/reprocessing makes no catalogue request.
+result preserves later manual edits. Choose a candidate again to make a new
+selection. Ordinary saves and reprocessing run without a catalogue request.
 Personal reading details, scores, reviews, genres, and identity tracking are
 preserved. Catalogue subjects do not replace personal genre choices. Accepted
 selection updates retain their previous values and per-field provenance, and saved

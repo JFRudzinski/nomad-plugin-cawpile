@@ -253,3 +253,39 @@ test('a pending or failed resolution stays on lookup until Book is filled', asyn
     assert.deepEqual(await saveMetadataAction(api, archive, structuredClone), {navigation: 'data/metadata_lookup'})
   }
 })
+
+test('catalogue replacement asks once and sends a second write only for confirmation or cancellation', async () => {
+  for (const accept of [true, false]) {
+    const {api, archive, calls, data} = fixture()
+    archive.changeStack = [{path: 'data/reading/hours_listened', action: 'upsert', new_value: 6}]
+    data.metadata_lookup = {edition_candidates: [{record_id: '/books/OL1M', kind: 'edition', result_fingerprint: 'edition-list', choose_edition: true}]}
+    let completed = false
+    const staged = {token: 'replacement-1', title: 'Book', scope: 'edition', clears: ['ISBN'], replaces: [], retained: []}
+    api.post = async (url, body) => {
+      calls.push({url, body})
+      if (url.endsWith('/edit')) {
+        completed = body.changes.some(change => change.path.endsWith('/confirm_replacement'))
+        return {}
+      }
+      return {data: {archive: {data: {metadata_lookup: {
+        request: {operation: 'resolve', record_id: '/books/OL1M'},
+        workflow_status: 'COMPLETED', workflow_id: 'workflow',
+        ...(completed ? {filled_workflow_id: 'workflow'} : {replacement: staged}),
+      }}}}}
+    }
+    let prompts = 0
+    await saveMetadataAction(api, archive, structuredClone, async replacement => {
+      prompts++
+      assert.deepEqual(replacement.clears, ['ISBN'])
+      assert.equal(calls.filter(call => call.url.endsWith('/edit')).length, 1)
+      return accept
+    })
+    const writes = calls.filter(call => call.url.endsWith('/edit'))
+    assert.equal(prompts, 1)
+    assert.equal(writes.length, 2)
+    assert.equal(writes[1].body.changes[0].new_value, 'replacement-1')
+    assert.equal(writes[1].body.changes[1].path, `data/metadata_lookup/${accept ? 'confirm' : 'cancel'}_replacement`)
+    assert.equal(archive.changeStack[0].new_value, 6)
+    assert(!writes.flatMap(write => write.body.changes).some(change => change.path.startsWith('data/reading/')))
+  }
+})

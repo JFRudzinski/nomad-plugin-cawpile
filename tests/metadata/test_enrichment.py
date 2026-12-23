@@ -582,9 +582,10 @@ def test_selection_fills_book_and_reloading_does_not_replace_later_manual_edits(
     store = MemoryStore(document)
     gateway = Gateway(store, resolved_report)
     loaded = run_command(store, gateway)
-    assert loaded['data']['book']['publisher'] == 'Example Press'
-    assert loaded['data']['book']['authors'] == [{'name': 'Right Author'}]
-    assert loaded['data']['book']['publication_year'] == 1954
+    assert loaded['data']['book']['publisher'] == 'Existing'
+    assert loaded['data']['book']['authors'] == [{'name': 'Old author'}]
+    assert loaded['data']['book']['publication_year'] == 2001
+    assert len(loaded['data']['metadata_lookup']['retained_metadata']) == 3
     assert loaded['data']['book']['edition_publication_year'] == 1988
     assert loaded['data']['book']['main_genre'] == 'My genre'
     assert loaded['data']['book']['isbn'] == '9780140328721'
@@ -777,41 +778,29 @@ def test_saved_sources_survive_a_subsequent_search(resolved_report):
         record_id='/books/OL1M',
         title='A shared title',
     )
-    preview = build_preview({'title': request.title}, resolved_report)
     state = {
-        'result': resolved_report,
-        'preview': preview,
+        'workflow_id': 'workflow',
+        'request_fingerprint': request.fingerprint,
         'lookup_query_fingerprint': request.query().fingerprint,
-        'changes': [
-            {
-                k: c[k]
-                for k in (
-                    'field',
-                    'label',
-                    'current_display',
-                    'proposed_display',
-                    'accept',
-                )
-            }
-            for c in preview['changes']
-        ],
-        'apply_changes': True,
+        'load_results': True,
     }
+    resolved_report['request_fingerprint'] = request.fingerprint
     store = MemoryStore(
         {'data': {'book': {'title': request.title}, 'metadata_lookup': state}}
     )
-    gateway = Gateway(store)
+    gateway = Gateway(store, resolved_report)
     run_command(store, gateway)
     snapshots = copy.deepcopy(
         store.document['data']['metadata_lookup']['accepted_sources']
     )
+    assert snapshots
     trigger(store, 'find_candidates')
     result = run_command(store, gateway)
     assert result['data']['metadata_lookup']['result'] is None
     assert result['data']['metadata_lookup']['accepted_sources'] == snapshots
 
 
-def test_failed_apply_does_not_partially_update_the_book(resolved_report):
+def test_legacy_apply_does_not_bypass_confirmation(resolved_report):
     book = {'title': 'A shared title'}
     preview = build_preview(book, resolved_report)
     rows = [
@@ -842,7 +831,7 @@ def test_failed_apply_does_not_partially_update_the_book(resolved_report):
     )
     result = run_command(store, Gateway(store))
     assert result['data']['book'] == book
-    assert 'failed' in result['data']['metadata_lookup']['message']
+    assert 'Choose a candidate again' in result['data']['metadata_lookup']['message']
 
 
 def test_search_and_edition_lists_survive_review_and_allow_choosing_another_work(
@@ -1007,7 +996,7 @@ def test_old_candidate_button_flags_are_consumed_by_explicit_commands():
         assert updated[key] == [{'name': 'Keep this row'}]
 
 
-def test_continue_without_edition_replaces_work_metadata_and_keeps_edition_fields(
+def test_continue_without_edition_clears_catalogue_values_after_confirmation(
     work, client_factory
 ):
     client, _, _ = client_factory(
@@ -1035,29 +1024,57 @@ def test_continue_without_edition_replaces_work_metadata_and_keeps_edition_field
         'load_results': True,
         'query_title': request.title,
         'workflow_id': 'work-selection',
+        'catalogue_fields': {
+            k: fingerprint(original[k])
+            for k in (
+                'title',
+                'publication_year',
+                'isbn',
+                'edition_publication_year',
+                'catalog_page_count',
+            )
+        },
         'request_fingerprint': request.fingerprint,
         'lookup_query_fingerprint': request.query().fingerprint,
     }
     store = MemoryStore({'data': {'book': original, 'metadata_lookup': state}})
-    result = run_command(store, Gateway(store, report))
+    gateway = Gateway(store, report)
+    staged = run_command(store, gateway)
+    assert staged['data']['book'] == original
+    replacement = staged['data']['metadata_lookup']['replacement']
+    assert set(replacement['clears']) == {
+        'ISBN',
+        'Publication year of selected edition',
+        'Catalog page count',
+    }
+    assert 'Title' in replacement['replaces']
+    result = finish_replacement(store, gateway, replacement['token'])
     book = result['data']['book']
     assert book['title'] == 'A shared title'
-    assert book['authors'] == [{'name': 'Right Author'}]
+    assert book['authors'] == original['authors']
     assert book['publication_year'] == 1954
-    for key in (
-        'publisher',
-        'isbn',
-        'translator',
-        'edition_publication_year',
-        'catalog_page_count',
-        'original_language',
-    ):
+    for key in ('publisher', 'translator', 'original_language'):
         assert book[key] == original[key]
-    assert not result['data']['metadata_lookup']['changes']
-    assert result['data']['metadata_lookup']['filled_workflow_id'] == 'work-selection'
+    for key in ('isbn', 'edition_publication_year', 'catalog_page_count'):
+        assert key not in book
+    state = result['data']['metadata_lookup']
+    assert state['filled_workflow_id'] == 'work-selection'
+    assert state['replacement'] is None
+    assert any(
+        h['field'] == 'isbn'
+        and h['accepted_value'] is None
+        and h['previous_value'] == original['isbn']
+        for h in state['history']
+    )
 
 
-def test_new_explicit_selection_can_refill_after_manual_correction(resolved_report):
+def finish_replacement(store, gateway, token, command='confirm_replacement'):
+    store.document['data']['metadata_lookup']['replacement_token'] = token
+    trigger(store, command)
+    return run_command(store, gateway)
+
+
+def test_new_selection_preserves_a_manual_correction(resolved_report):
     query = BookLookupRequest(user_id='reader', title='A shared title')
     row = candidate_rows(resolved_report)[0]
     store = MemoryStore(
@@ -1090,8 +1107,76 @@ def test_new_explicit_selection_can_refill_after_manual_correction(resolved_repo
 
     gateway.start = start
     result = run_command(store, gateway, wait_seconds=1)
-    assert result['data']['book']['publisher'] == 'Example Press'
+    assert result['data']['book']['publisher'] == 'My correction'
     assert (
         result['data']['metadata_lookup']['filled_receipt']
         != 'previous explicit choice'
     )
+
+
+@pytest.mark.parametrize('outcome', ['cancel', 'edit', 'supersede', 'confirm'])
+def test_catalogue_replacement_rechecks_the_current_selection(resolved_report, outcome):
+    request = BookLookupRequest(
+        user_id='reader',
+        operation='resolve',
+        record_id='/books/OL1M',
+        title='A shared title',
+    )
+    resolved_report['request_fingerprint'] = request.fingerprint
+    current = {
+        'title': request.title,
+        'publisher': 'Earlier catalogue',
+        'translator': 'Earlier translator',
+    }
+    store = MemoryStore(
+        {
+            'data': {
+                'book': current,
+                'metadata_lookup': {
+                    'workflow_id': 'first',
+                    'fill_receipt': 'first-choice',
+                    'load_results': True,
+                    'request_fingerprint': request.fingerprint,
+                    'lookup_query_fingerprint': request.query().fingerprint,
+                    'catalogue_fields': {
+                        k: fingerprint(current[k]) for k in ('publisher', 'translator')
+                    },
+                },
+            }
+        }
+    )
+    gateway = Gateway(store, resolved_report)
+    staged = run_command(store, gateway)['data']
+    assert staged['book'] == current
+    token = staged['metadata_lookup']['replacement']['token']
+    if outcome == 'cancel':
+        result = finish_replacement(store, gateway, token, 'cancel_replacement')['data']
+        assert result['book'] == current
+        trigger(store, 'load_results')
+        loaded = run_command(store, gateway)['data']
+        assert (
+            loaded['book'] == current
+            and loaded['metadata_lookup']['replacement'] is None
+        )
+    elif outcome == 'edit':
+        store.document['data']['book']['publisher'] = 'Manual edit in another tab'
+        result = finish_replacement(store, gateway, token)['data']
+        assert result['book']['publisher'] == 'Manual edit in another tab'
+        assert result['book']['translator'] == current['translator']
+        assert 'changed' in result['metadata_lookup']['message']
+    elif outcome == 'supersede':
+        state = store.document['data']['metadata_lookup']
+        state.update(workflow_id='second', fill_receipt='second-choice')
+        trigger(store, 'load_results')
+        staged = run_command(store, gateway)['data']
+        assert staged['metadata_lookup']['replacement']['token'] != token
+        result = finish_replacement(store, gateway, token)['data']
+        assert result['book'] == current
+    else:
+        result = finish_replacement(store, gateway, token)['data']
+        assert result['book']['publisher'] == 'Example Press'
+        assert 'translator' not in result['book']
+        history = copy.deepcopy(result['metadata_lookup']['history'])
+        repeated = finish_replacement(store, gateway, token)['data']
+        assert repeated['book'] == result['book']
+        assert repeated['metadata_lookup']['history'] == history
