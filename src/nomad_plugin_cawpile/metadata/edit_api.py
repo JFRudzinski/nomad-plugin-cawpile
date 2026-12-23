@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from nomad.app.v1.routers.auth import get_current_user
 from nomad.app.v1.routers.entries import (
     ArchiveChange,
@@ -22,10 +22,21 @@ from nomad.datamodel.context import ServerContext
 from nomad.processing import Entry
 
 from nomad_plugin_cawpile.metadata.models import fingerprint
+from nomad_plugin_cawpile.reading import (
+    calendar_date,
+    calendar_month,
+    catalogue_pages_owned,
+    reading_date_errors,
+)
 
 BOOK_SCHEMA = 'nomad_plugin_cawpile.schema_packages.schema_package.BookReading'
 BOOK_PATH = ['data', 'book']
+READING_PATH = 'data/reading'
 app = FastAPI(title='CAWPILE entry edits', docs_url=None, redoc_url=None)
+
+
+class CawpileEntryEdit(EntryEdit):
+    client_reading_month: str | None = None
 
 
 @contextmanager
@@ -73,6 +84,108 @@ def disown_edited_book_fields(document, changes):
     ]
 
 
+def _reading_draft(original, changes):
+    reading = dict(original) if original is not None else None
+    touched = set()
+    for edit in changes:
+        if edit.path in ('data', READING_PATH):
+            section = (
+                edit.new_value if edit.action == ArchiveChangeAction.upsert else None
+            )
+            if edit.path == 'data':
+                if not isinstance(section, dict) or section.get('m_def') != BOOK_SCHEMA:
+                    return None, touched
+                section = section.get('reading')
+            touched.update(reading or {})
+            reading = dict(section) if isinstance(section, dict) else None
+            touched.update(reading or {})
+        elif edit.path.startswith(f'{READING_PATH}/'):
+            field = edit.path.removeprefix(f'{READING_PATH}/')
+            touched.add(field)
+            if edit.action == ArchiveChangeAction.remove:
+                if reading is not None:
+                    reading.pop(field, None)
+            else:
+                if reading is None:
+                    reading = {}
+                reading[field] = edit.new_value
+    return reading, touched
+
+
+def prepare_reading_edits(document, changes, client_month):
+    original_data = document.get('data')
+    if not isinstance(original_data, dict) or original_data.get('m_def') != BOOK_SCHEMA:
+        return changes
+    original = original_data.get('reading')
+    reading, touched = _reading_draft(original, changes)
+    if reading is None:
+        return changes
+    original = original or {}
+
+    errors = reading_date_errors(reading)
+    if 'reported_month' in touched and not reading.get('reported_month'):
+        errors['reported_month'] = 'Choose a reading month.'
+    date_fields = {'started_on', 'ended_on'}
+    if touched & date_fields:
+        touched.update(date_fields)
+    if messages := [issue for field, issue in errors.items() if field in touched]:
+        raise HTTPException(422, detail=' '.join(messages))
+
+    additions = []
+    # Freeze an existing legacy month before a change to its finish date. For
+    # entries without either value, the GUI supplies the reader's local month.
+    if (
+        not original.get('reported_month')
+        and 'reported_month' not in touched
+        and any(not edit.path.startswith('data/metadata_lookup/') for edit in changes)
+    ):
+        month = calendar_date(original.get('ended_on')) or calendar_month(client_month)
+        if month:
+            additions.append(
+                ArchiveChange(
+                    path=f'{READING_PATH}/reported_month',
+                    new_value=month.isoformat()[:7],
+                )
+            )
+
+    if 'pages_read' in touched:
+        pages = reading.get('pages_read')
+        if pages is not None and (type(pages) is not int or pages < 0):
+            raise HTTPException(
+                422, detail='Pages read must be a nonnegative whole number.'
+            )
+        additions.extend(
+            (
+                ArchiveChange(
+                    path=f'{READING_PATH}/page_count_origin', new_value={'manual': True}
+                ),
+                ArchiveChange(
+                    path=f'{READING_PATH}/catalogue_pages_cleared', new_value=False
+                ),
+            )
+        )
+    elif (
+        'status' in touched
+        and reading.get('status') != 'Finished'
+        and catalogue_pages_owned(reading)
+    ):
+        additions.extend(
+            (
+                ArchiveChange(
+                    path=f'{READING_PATH}/pages_read', action=ArchiveChangeAction.remove
+                ),
+                ArchiveChange(
+                    path=f'{READING_PATH}/page_count_origin',
+                    action=ArchiveChangeAction.remove,
+                ),
+                ArchiveChange(
+                    path=f'{READING_PATH}/catalogue_pages_cleared', new_value=True
+                ),
+            )
+        )
+    return [*changes, *additions]
+
+
 @app.post(
     '/entries/{entry_id}/edit',
     response_model=EntryEditResponse,
@@ -80,7 +193,7 @@ def disown_edited_book_fields(document, changes):
     response_model_exclude_none=True,
 )
 def edit_entry(
-    data: EntryEdit,
+    data: CawpileEntryEdit,
     entry_id: str,
     user: Annotated[User, Depends(get_current_user([Scope.ENTRIES_WRITE]))],
 ):
@@ -97,5 +210,8 @@ def edit_entry(
         context = ServerContext(upload)
         with context.update_entry(entry.mainfile) as document:
             changes = disown_edited_book_fields(document, data.changes)
+            changes = prepare_reading_edits(
+                document, changes, getattr(data, 'client_reading_month', None)
+            )
         response = post_entry_edit(EntryEdit(changes=changes), entry_id, user)
         return {**response, 'changes': data.changes}

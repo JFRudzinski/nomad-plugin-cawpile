@@ -592,7 +592,11 @@ def test_selection_fills_book_and_reloading_does_not_replace_later_manual_edits(
     assert not loaded['data']['metadata_lookup']['changes']
     assert loaded['data']['metadata_lookup']['preview'] is None
     assert loaded['data']['metadata_lookup']['filled_workflow_id'] == 'workflow'
-    for key in ('reading', 'rating', 'tracking'):
+    assert loaded['data']['reading'] == {
+        **original['data']['reading'],
+        'selected_edition_pages': 96,
+    }
+    for key in ('rating', 'tracking'):
         assert loaded['data'][key] == original['data'][key]
     section = BookMetadataLookup.m_from_dict(loaded['data']['metadata_lookup'])
     serialized = section.m_to_dict()
@@ -996,8 +1000,9 @@ def test_old_candidate_button_flags_are_consumed_by_explicit_commands():
         assert updated[key] == [{'name': 'Keep this row'}]
 
 
+@pytest.mark.parametrize('outcome', ['cancel', 'edit_pages', 'confirm'])
 def test_continue_without_edition_clears_catalogue_values_after_confirmation(
-    work, client_factory
+    work, client_factory, outcome
 ):
     client, _, _ = client_factory(
         [work, {'key': '/authors/OL1A', 'name': 'Right Author'}]
@@ -1037,7 +1042,16 @@ def test_continue_without_edition_clears_catalogue_values_after_confirmation(
         'request_fingerprint': request.fingerprint,
         'lookup_query_fingerprint': request.query().fingerprint,
     }
-    store = MemoryStore({'data': {'book': original, 'metadata_lookup': state}})
+    reading = {
+        'status': 'Finished',
+        'pages_read': 96,
+        'page_count_origin': {'catalogue': 96},
+        'selected_edition_pages': 96,
+        'reported_month': '2024-12',
+    }
+    store = MemoryStore(
+        {'data': {'book': original, 'reading': reading, 'metadata_lookup': state}}
+    )
     gateway = Gateway(store, report)
     staged = run_command(store, gateway)
     assert staged['data']['book'] == original
@@ -1046,9 +1060,26 @@ def test_continue_without_edition_clears_catalogue_values_after_confirmation(
         'ISBN',
         'Publication year of selected edition',
         'Catalog page count',
+        'Pages read',
     }
     assert 'Title' in replacement['replaces']
-    result = finish_replacement(store, gateway, replacement['token'])
+    assert staged['data']['reading'] == reading
+    if outcome == 'edit_pages':
+        store.document['data']['reading'].update(
+            pages_read=79, page_count_origin={'manual': True}
+        )
+    command = 'cancel_replacement' if outcome == 'cancel' else 'confirm_replacement'
+    result = finish_replacement(store, gateway, replacement['token'], command)
+    if outcome != 'confirm':
+        assert result['data']['book'] == original
+        assert result['data']['reading']['pages_read'] == (
+            79 if outcome == 'edit_pages' else 96
+        )
+        return
+    assert result['data']['reading'] == {
+        'status': 'Finished',
+        'reported_month': '2024-12',
+    }
     book = result['data']['book']
     assert book['title'] == 'A shared title'
     assert book['authors'] == original['authors']
@@ -1074,13 +1105,29 @@ def finish_replacement(store, gateway, token, command='confirm_replacement'):
     return run_command(store, gateway)
 
 
-def test_new_selection_preserves_a_manual_correction(resolved_report):
+@pytest.mark.parametrize(
+    ('status', 'count', 'manual', 'expected'),
+    [
+        ('Finished', None, False, 96),
+        ('DNF', None, False, None),
+        ('Finished', 79, True, 79),
+        ('Finished', None, True, None),
+    ],
+)
+def test_new_selection_preserves_manual_corrections_and_defaults_pages(
+    resolved_report, status, count, manual, expected
+):
     query = BookLookupRequest(user_id='reader', title='A shared title')
     row = candidate_rows(resolved_report)[0]
     store = MemoryStore(
         {
             'data': {
                 'book': {'title': query.title, 'publisher': 'My correction'},
+                'reading': {
+                    'status': status,
+                    'pages_read': count,
+                    'page_count_origin': {'manual': True} if manual else None,
+                },
                 'metadata_lookup': {
                     'choose_candidate': True,
                     'edition_result': resolved_report,
@@ -1108,6 +1155,10 @@ def test_new_selection_preserves_a_manual_correction(resolved_report):
     gateway.start = start
     result = run_command(store, gateway, wait_seconds=1)
     assert result['data']['book']['publisher'] == 'My correction'
+    assert result['data']['reading'].get('pages_read') == expected
+    assert result['data']['reading']['selected_edition_pages'] == 96
+    if expected == 96:
+        assert result['data']['reading']['page_count_origin'] == {'catalogue': 96}
     assert (
         result['data']['metadata_lookup']['filled_receipt']
         != 'previous explicit choice'

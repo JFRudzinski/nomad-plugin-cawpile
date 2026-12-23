@@ -134,7 +134,7 @@ _FILTER_GROUPS = (
         title='Reading',
         items=[
             _histogram('reading.reporting_year', 'Reporting year'),
-            _terms('reading.reporting_month', 'Reporting month'),
+            _terms('reading.reporting_month', 'Reading month'),
             _terms('reading.status', 'Status / DNF'),
             _terms('reading.dnf_reason', 'DNF reason'),
             _terms('reading.medium', 'Reading medium'),
@@ -240,7 +240,7 @@ app_entry_point = AppEntryPoint(
             ),
             Column(
                 search_quantity=_quantity('reading.reporting_month'),
-                title='Reporting month',
+                title='Reading month',
                 selected=True,
             ),
             Column(

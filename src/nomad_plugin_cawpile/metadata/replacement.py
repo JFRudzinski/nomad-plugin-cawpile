@@ -10,6 +10,7 @@ from nomad_plugin_cawpile.metadata.enrichment import (
     build_preview,
 )
 from nomad_plugin_cawpile.metadata.models import fingerprint
+from nomad_plugin_cawpile.reading import edition_page_plan
 
 EDITION_FIELDS = frozenset(
     {
@@ -44,6 +45,7 @@ def _work_identity(candidate):
 def replacement_plan(document, entry_id):
     data = document['data']
     state, book = data['metadata_lookup'], data.get('book', {})
+    reading = data.get('reading') or {}
     report = state['result']
     preview = build_preview({}, report)
     candidate = report['candidates'][0]
@@ -75,6 +77,20 @@ def replacement_plan(document, entry_id):
         elif field in owned and (field in EDITION_FIELDS or not same_work):
             values[field] = None
             clears.append(FIELD_LABELS[field])
+    edition_count = (
+        proposed.get('catalog_page_count', {}).get('proposed_value')
+        if candidate['scope'] == 'edition'
+        else None
+    )
+    pages = edition_page_plan(reading, edition_count)
+    if pages['owned'] and pages['previous'] != pages['value']:
+        (clears if pages['value'] is None else replaces).append('Pages read')
+    if (
+        pages['manual']
+        and pages['previous'] is not None
+        and (pages['previous'] != pages['suggestion'])
+    ):
+        retained.append({'label': 'Pages read', 'catalogue_value': pages['suggestion']})
     return {
         'token': fingerprint(
             {
@@ -86,6 +102,10 @@ def replacement_plan(document, entry_id):
                 'result': preview['report_fingerprint'],
                 'ownership': owned,
                 'work': state.get('catalogue_work'),
+                'reading': {
+                    field: reading.get(field)
+                    for field in ('status', 'pages_read', 'page_count_origin')
+                },
             }
         ),
         'title': next(
@@ -112,11 +132,33 @@ def replacement_plan(document, entry_id):
         'retained': retained,
         'values': values,
         'work': work,
+        'pages': pages,
     }
 
 
 def preview_text(proposed, field):
     return proposed.get(field, {}).get('proposed_display')
+
+
+def _apply_reading_pages(data, pages):
+    reading = data.get('reading')
+    if reading is None:
+        if pages['suggestion'] is None:
+            return
+        data['reading'] = reading = {}
+    if pages['suggestion'] is None:
+        reading.pop('selected_edition_pages', None)
+    else:
+        reading['selected_edition_pages'] = pages['suggestion']
+    if pages['manual']:
+        return
+    reading.pop('catalogue_pages_cleared', None)
+    if pages['value'] is None:
+        reading.pop('pages_read', None)
+        reading.pop('page_count_origin', None)
+    else:
+        reading['pages_read'] = pages['value']
+        reading['page_count_origin'] = {'catalogue': pages['value']}
 
 
 def apply_replacement(document, plan):
@@ -159,6 +201,24 @@ def apply_replacement(document, plan):
                 'previous_value': copy.deepcopy(book.get(field)),
                 'accepted_value': copy.deepcopy(value),
                 'source': source_fields.get(field, clearing_source),
+                'report_fingerprint': preview['report_fingerprint'],
+            }
+        )
+    pages = plan['pages']
+    _apply_reading_pages(data, pages)
+    if pages['previous'] != pages['value']:
+        history.append(
+            {
+                'field': 'reading.pages_read',
+                'label': 'Pages read',
+                'accepted_at': timestamp,
+                'previous_value': pages['previous'],
+                'accepted_value': pages['value'],
+                'source': (
+                    clearing_source
+                    if pages['value'] is None
+                    else source_fields['catalog_page_count']
+                ),
                 'report_fingerprint': preview['report_fingerprint'],
             }
         )

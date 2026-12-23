@@ -212,7 +212,7 @@ def _finish_replacement(document, command, gateway):
     if plan['token'] != token:
         state.update(
             replacement=None,
-            message='Book metadata changed. Load lookup results to review the replacement again.',
+            message='Book or Reading details changed. Load lookup results to review the replacement again.',
         )
         return
     apply_replacement(document, plan)

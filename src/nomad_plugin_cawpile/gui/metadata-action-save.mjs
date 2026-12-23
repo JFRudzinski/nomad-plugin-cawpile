@@ -1,4 +1,4 @@
-const schema = 'nomad_plugin_cawpile.schema_packages.schema_package.BookReading'
+import {localReadingMonth, readingSchema} from './reading-controls.mjs'
 const commands = ['open_options', 'find_candidates', 'find_broad_candidates', 'show_editions', 'next_editions', 'previous_editions', 'review_candidate', 'load_results', 'refresh_preview', 'apply_changes']
 const pending = new WeakSet()
 
@@ -120,8 +120,9 @@ function askToReplace(replacement) {
   })
 }
 
-function isBookEdit({path}) {
-  return path === 'data' || path === 'data/book' || path.startsWith('data/book/')
+function affectsSelection({path}) {
+  return path === 'data' || path === 'data/book' || path.startsWith('data/book/') ||
+    ['data/reading', 'data/reading/status', 'data/reading/pages_read'].includes(path)
 }
 
 async function finishAction(api, entryId, request, confirm, archive) {
@@ -139,14 +140,14 @@ async function finishAction(api, entryId, request, confirm, archive) {
   const recovering = ['review_candidate', 'load_results'].includes(request.command)
   if (replacement?.token && (selecting || recovering)) {
     const accepted = await confirm(replacement)
-    const hasPendingBookEdits = archive.changeStack.some(isBookEdit)
-    const command = accepted && !hasPendingBookEdits ? 'confirm_replacement' : 'cancel_replacement'
+    const hasConflictingEdits = archive.changeStack.some(affectsSelection)
+    const command = accepted && !hasConflictingEdits ? 'confirm_replacement' : 'cancel_replacement'
     await api.post(`entries/${entryId}/edit`, {changes: [
       {path: `${lookupPath}/replacement_token`, action: 'upsert', new_value: replacement.token},
       {path: `${lookupPath}/${command}`, action: 'upsert', new_value: true},
     ]})
-    if (accepted && hasPendingBookEdits) {
-      throw new Error('Book has unsaved edits. Save them before choosing a candidate again.')
+    if (accepted && hasConflictingEdits) {
+      throw new Error('Save your Book, reading status, or pages edits before choosing a candidate again.')
     }
     if (!accepted) return lookupPath
     state = await readActionState(api, entryId)
@@ -158,7 +159,7 @@ async function finishAction(api, entryId, request, confirm, archive) {
 // The native edit endpoint applies only explicit changes to the complete raw file.
 export async function saveMetadataAction(api, archive, serialize, confirm = askToReplace) {
   const data = archive.getValue('data')
-  if (serialize({m_def: data?.m_def})?.m_def !== schema) return false
+  if (serialize({m_def: data?.m_def})?.m_def !== readingSchema) return false
   let selected
   try {
     selected = requestedCommands(data.metadata_lookup)
@@ -175,8 +176,8 @@ export async function saveMetadataAction(api, archive, serialize, confirm = askT
   const isSelection = request.selection?.operation === 'resolve' || request.command === 'review_candidate' ||
     request.command === 'load_results'
   const pendingEdits = [...archive.changeStack]
-  if (isSelection && pendingEdits.some(isBookEdit)) {
-    throw new Error('Book has unsaved edits. Save them before loading a selection.')
+  if (isSelection && pendingEdits.some(affectsSelection)) {
+    throw new Error('Save your Book, reading status, or pages edits before loading a selection.')
   }
   const changes = (isSelection ? [] : pendingEdits).map(({path, action, new_value}) => ({
     path,
@@ -195,7 +196,7 @@ export async function saveMetadataAction(api, archive, serialize, confirm = askT
   pending.add(archive)
   try {
     const entryId = encodeURIComponent(archive.entry.entry_id)
-    await api.post(`entries/${entryId}/edit`, {changes})
+    await api.post(`entries/${entryId}/edit`, {changes, client_reading_month: localReadingMonth()})
     const navigation = await finishAction(api, entryId, request, confirm, archive)
     // Waiting for the action can take 25 seconds. Keep edits made in that time
     // available for Save, rather than clearing them when this request finishes.

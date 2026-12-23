@@ -1,9 +1,15 @@
-from datetime import date
 from typing import TYPE_CHECKING
 
 from nomad.datamodel.data import ArchiveSection, EntryData, UseCaseElnCategory
 from nomad.metainfo import JSON, MEnum, Quantity, SchemaPackage, Section, SubSection
 from nomad.metainfo.data_type import m_int32
+
+from nomad_plugin_cawpile.reading import (
+    calendar_date,
+    calendar_month,
+    catalogue_pages_owned,
+    reading_date_errors,
+)
 
 if TYPE_CHECKING:
     from nomad.datamodel import EntryArchive
@@ -35,16 +41,6 @@ _HALF_STAR_THRESHOLDS = (
     (7.95, 4.0),
     (9.0, 4.5),
 )
-
-
-def _calendar_date(value: str | None) -> date | None:
-    if not value:
-        return None
-    try:
-        day = date.fromisoformat(value)
-    except ValueError:
-        return None
-    return day if day.isoformat() == value else None
 
 
 def _score_quantity(label: str, description: str) -> Quantity:
@@ -183,7 +179,20 @@ class BookDetails(ArchiveSection):
 
 
 class ReadingDetails(ArchiveSection):
-    m_def = Section(label='Reading details')
+    m_def = Section(
+        label='Reading details',
+        a_display={
+            'visible': {
+                'exclude': [
+                    'reporting_month',
+                    'reporting_year',
+                    'page_count_origin',
+                    'selected_edition_pages',
+                    'catalogue_pages_cleared',
+                ]
+            }
+        },
+    )
 
     status = Quantity(
         type=MEnum('Planned', 'Reading', 'Finished', 'DNF'),
@@ -204,10 +213,10 @@ class ReadingDetails(ArchiveSection):
     )
     reported_month = Quantity(
         type=str,
-        label='Reporting month override',
+        label='Reading month',
         description=(
-            'Optional YYYY-MM value. Leave it blank to group the entry by its finish '
-            'or stop date.'
+            'This month groups the entry in your reading charts. It defaults to '
+            'the current month. Choose a past month to log an earlier reading.'
         ),
         a_eln={'component': 'StringEditQuantity'},
     )
@@ -224,8 +233,15 @@ class ReadingDetails(ArchiveSection):
         a_eln={'component': 'EnumEditQuantity'},
     )
     pages_read = Quantity(
-        type=int, a_eln={'component': 'NumberEditQuantity', 'minValue': 0}
+        type=int,
+        description='Enter the pages you read, including a partial count at any status.',
+        a_eln={'component': 'NumberEditQuantity', 'minValue': 0},
     )
+    pages_notice = Quantity(type=str, label='Pages read note')
+    date_notice = Quantity(type=str, label='Reading date issue')
+    page_count_origin = Quantity(type=JSON)
+    selected_edition_pages = Quantity(type=int)
+    catalogue_pages_cleared = Quantity(type=bool)
     hours_listened = Quantity(
         type=float, a_eln={'component': 'NumberEditQuantity', 'minValue': 0}
     )
@@ -256,30 +272,36 @@ class ReadingDetails(ArchiveSection):
 
     def normalize(self, archive: 'EntryArchive', logger: 'BoundLogger') -> None:
         super().normalize(archive, logger)
-        start = _calendar_date(self.started_on)
-        end = _calendar_date(self.ended_on)
-        if self.started_on and start is None:
-            logger.warning('Date started must use YYYY-MM-DD.')
-        if self.ended_on and end is None:
-            logger.warning('Date finished or stopped must use YYYY-MM-DD.')
+        start = calendar_date(self.started_on)
+        end = calendar_date(self.ended_on)
+        errors = reading_date_errors(self.m_to_dict())
+        for error in errors.values():
+            logger.warning(error)
+        self.date_notice = ' '.join(errors.values()) or None
+        self.days_read = (
+            (end - start).days + 1 if start and end and end >= start else None
+        )
 
-        self.days_read = None
-        if start is not None and end is not None:
-            if end >= start:
-                self.days_read = (end - start).days + 1
-            else:
-                logger.warning('Date finished or stopped is earlier than date started.')
-
-        override = None
-        if self.reported_month:
-            override = _calendar_date(f'{self.reported_month}-01')
-            if override is None:
-                logger.warning('Reporting month override must use YYYY-MM.')
-        reporting_date = override or end
+        reporting_date = calendar_month(self.reported_month) or end
         self.reporting_month = (
             reporting_date.isoformat()[:7] if reporting_date else None
         )
         self.reporting_year = reporting_date.year if reporting_date else None
+
+        notices = []
+        if self.status != 'Finished' and catalogue_pages_owned(self.m_to_dict()):
+            notices.append(
+                'Review the automatic edition total for this unfinished reading.'
+            )
+        elif self.catalogue_pages_cleared:
+            notices.append(
+                'Cleared the automatic total because the status is no longer Finished.'
+            )
+        if self.selected_edition_pages and self.pages_read is None:
+            notices.append(
+                f'The selected edition lists {self.selected_edition_pages} pages.'
+            )
+        self.pages_notice = ' '.join(notices) or None
 
 
 class CAWPILERating(ArchiveSection):
