@@ -619,6 +619,53 @@ def test_selection_fills_book_and_reloading_does_not_replace_later_manual_edits(
     assert store.load() == before
 
 
+def test_catalogue_default_reaches_the_processed_reading_immediately(
+    monkeypatch, resolved_report
+):
+    from nomad.datamodel import EntryMetadata
+    from nomad.datamodel.context import ServerContext
+
+    from nomad_plugin_cawpile.metadata import eln
+    from nomad_plugin_cawpile.schema_packages.schema_package import BookReading
+
+    request = BookLookupRequest(
+        user_id='reader',
+        operation='resolve',
+        record_id='/books/OL1M',
+        title='A shared title',
+    )
+    resolved_report['request_fingerprint'] = request.fingerprint
+    document = {
+        'data': {
+            'book': {'title': request.title},
+            'reading': {'status': 'Finished', 'reported_month': '2024-12'},
+            'metadata_lookup': {
+                'workflow_id': 'workflow',
+                'load_results': True,
+                'request_fingerprint': request.fingerprint,
+                'lookup_query_fingerprint': request.query().fingerprint,
+            },
+        }
+    }
+    store = MemoryStore(document)
+    monkeypatch.setattr(eln, 'RawEntryStore', lambda *_: store)
+    monkeypatch.setattr(
+        eln, 'NomadActionGateway', lambda _: Gateway(store, resolved_report)
+    )
+    archive = EntryArchive(
+        m_context=ServerContext(None),
+        metadata=EntryMetadata(mainfile='test.archive.json'),
+        data=BookReading.m_from_dict(document['data']),
+    )
+    eln.normalize_lookup(archive.data.metadata_lookup, archive, get_logger(__name__))
+    assert (
+        archive.data.reading.pages_read
+        == store.document['data']['reading']['pages_read']
+        == 96
+    )
+    assert archive.data.reading.reporting_month == '2024-12'
+
+
 def test_source_numbers_survive_browser_serialization(resolved_report):
     source = resolved_report['sources'][0]
     source['data']['weight'] = 1.0

@@ -637,6 +637,24 @@ def normalize_lookup(section, archive, logger):
 
             archive.data.book = BookDetails.m_from_dict(document['data']['book'])
             archive.data.book.normalize(archive, logger)
+        reading = document['data'].get('reading')
+        if reading is not None and any(
+            reading.get(field) != getattr(archive.data.reading, field, None)
+            for field in (
+                'pages_read',
+                'page_count_origin',
+                'selected_edition_pages',
+                'catalogue_pages_cleared',
+            )
+        ):
+            from nomad_plugin_cawpile.schema_packages.schema_package import (
+                ReadingDetails,
+            )
+
+            # The Reading subsection was parsed before the selection transaction
+            # wrote new pages. Index the same values the raw entry now holds.
+            archive.data.reading = ReadingDetails.m_from_dict(reading)
+            archive.data.reading.normalize(archive, logger)
     except Exception as error:
         section.message = f'Metadata operation failed: {error}'
         logger.warning('Book metadata action failed.', error=str(error))
